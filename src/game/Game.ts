@@ -12,7 +12,7 @@ import { SaveManager } from '../progression/SaveManager';
 import { EnvironmentSky } from '../rendering/Environment';
 import { LightingRig } from '../rendering/Lighting';
 import { ParticleSystem } from '../rendering/Particles';
-import { ApexRenderer } from '../rendering/Renderer';
+import { ApexRenderer, detectSoftwareWebGL } from '../rendering/Renderer';
 import { getRaceEvent, RACE_EVENTS } from '../racing/RaceEvent';
 import { RaceManager } from '../racing/RaceManager';
 import { AdaptiveQualityGovernor, detectDeviceCapability, DeviceCapabilityReport } from '../utils/DeviceTier';
@@ -26,7 +26,7 @@ import { DEFAULT_ACTIVE_VEHICLE_ID, getVehicleDefaultCustom, getVehicleSpec, VEH
 import { DayNightCycle } from '../world/DayNightCycle';
 import { WeatherSystem } from '../world/Weather';
 import { WorldManager } from '../world/WorldManager';
-import { QUALITY_PROFILES, REGION_INFO } from './GameConfig';
+import { MAX_PHYSICS_STEPS, QUALITY_PROFILES, REGION_INFO } from './GameConfig';
 import { GameLoop } from './GameLoop';
 import { useApexStore } from './store';
 import {
@@ -113,7 +113,11 @@ export class ProjectApexGame {
   constructor(container: HTMLElement) {
     useApexStore.getState().setLoading(12, 'Initializing renderer');
 
-    this.apexRenderer = new ApexRenderer(container, 'medium', {
+    // Detect BEFORE building anything: low-end devices must never pay
+    // Medium world/texture/shadow costs during boot.
+    this.deviceCap = detectDeviceCapability(detectSoftwareWebGL());
+    const bootQuality = this.deviceCap.tier;
+    this.apexRenderer = new ApexRenderer(container, bootQuality, {
       onContextLost: () => {
         useApexStore.getState().setWebglError('Graphics context was lost. Restoring...');
       },
@@ -122,26 +126,28 @@ export class ProjectApexGame {
       },
     });
     this.apexRenderer.applyEnvironment(this.scene);
-    this.deviceCap = detectDeviceCapability(this.apexRenderer.isSoftwareGl);
     this.adaptiveGov = new AdaptiveQualityGovernor(this.deviceCap.tier);
 
     useApexStore.getState().setLoading(30, 'Synthesizing procedural materials');
-    this.textures = createProceduralTextures(this.apexRenderer.getMaxAnisotropy());
+    this.textures = createProceduralTextures(
+      Math.min(this.apexRenderer.getMaxAnisotropy(), QUALITY_PROFILES[bootQuality].anisotropy)
+    );
 
-    this.lighting = new LightingRig(this.scene, 'medium', this.apexRenderer.isSoftwareGl);
+    this.lighting = new LightingRig(this.scene, bootQuality, this.apexRenderer.isSoftwareGl);
     this.sky = new EnvironmentSky(this.scene, this.textures.waterNormalMap);
 
-    const q = QUALITY_PROFILES.medium;
+    const q = QUALITY_PROFILES[bootQuality];
     this.particles = new ParticleSystem(this.scene, this.textures.smokeSprite, q.smokePoolSize, q.rainCount);
 
     useApexStore.getState().setLoading(54, 'Constructing Apex City world');
-    this.world = new WorldManager(this.scene, this.textures, this.collisions, 'medium', RACE_EVENTS);
+    this.world = new WorldManager(this.scene, this.textures, this.collisions, bootQuality, RACE_EVENTS);
     this.physics = new PhysicsWorld(this.collisions, this.world.roads, this.world.terrain);
     this.weather = new WeatherSystem('clear');
     this.dayNight = new DayNightCycle('goldenHour', false);
 
     const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
     this.cameraMgr = new CameraManager(aspect);
+    this.cameraMgr.applyQuality(QUALITY_PROFILES[bootQuality].farPlane);
 
     useApexStore.getState().setLoading(74, 'Spawning traffic and race systems');
     this.traffic = new TrafficManager(
@@ -149,7 +155,7 @@ export class ProjectApexGame {
       this.world.roads,
       this.world.terrain,
       this.textures.contactShadow,
-      'medium'
+      bootQuality
     );
     this.police = new PoliceSystem(this.scene, this.world.terrain, this.textures.contactShadow);
     this.races = new RaceManager(this.scene, this.world.terrain, this.textures.contactShadow);
@@ -730,7 +736,7 @@ export class ProjectApexGame {
   }
 
   public detectAndApplyDeviceQuality(): void {
-    this.adaptiveGov.resetCooldown(6.0);
+    this.adaptiveGov.resetCooldown(3.0);
     this.updateSettings({
       quality: this.deviceCap.tier,
       autoQuality: true,
@@ -753,7 +759,7 @@ export class ProjectApexGame {
       },
     };
     if (partial.quality !== undefined || partial.autoQuality !== undefined) {
-      this.adaptiveGov.resetCooldown(6.0);
+      this.adaptiveGov.resetCooldown(3.0);
     }
     this.profile = { ...this.profile, settings: merged };
     this.applyAllSettings(merged);
@@ -766,6 +772,8 @@ export class ProjectApexGame {
     this.lighting.applyQuality(s.quality, this.apexRenderer.isSoftwareGl);
     this.world.applyQuality(s.quality, this.playerBody?.x || 0, this.playerBody?.z || 0);
     this.traffic.applyQuality(s.quality);
+    this.cameraMgr.applyQuality(QUALITY_PROFILES[s.quality].farPlane);
+    this.loop?.setMaxSteps(s.quality === 'low' ? 3 : MAX_PHYSICS_STEPS);
     this.dayNight.setPreset(s.timeOfDay);
     this.dayNight.dynamicEnabled = s.dynamicTime;
     this.weather.setWeather(s.weather);
@@ -1442,7 +1450,7 @@ export class ProjectApexGame {
     this.perf.tickFrame(frameDt, this.apexRenderer.getRenderInfo());
 
     // Automatic runtime quality tuning during active driving (only when enabled)
-    if (this.currentScreen === 'playing' && this.profile.settings.autoQuality !== false) {
+    if (this.currentScreen !== 'loading' && this.profile.settings.autoQuality !== false) {
       const nextQuality = this.adaptiveGov.tick(frameDt, this.profile.settings.quality, true);
       if (nextQuality && nextQuality !== this.profile.settings.quality) {
         const label = nextQuality === 'high' ? 'High' : nextQuality === 'medium' ? 'Medium' : 'Low';

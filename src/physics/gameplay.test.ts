@@ -15,6 +15,8 @@ import { VEHICLE_REGISTRY } from '../vehicles/VehicleRegistry';
 import { CollisionSystem } from './CollisionSystem';
 import { PhysicsWorld } from './PhysicsWorld';
 import { VehiclePhysicsBody } from './VehiclePhysics';
+import { QUALITY_PROFILES } from '../game/GameConfig';
+import { AdaptiveQualityGovernor } from '../utils/DeviceTier';
 
 let passed = 0;
 function check(name: string, cond: boolean, detail = ''): void {
@@ -243,5 +245,21 @@ const inp = (p: Partial<VehicleControlInput>): VehicleControlInput => ({ ...empt
   const ai2=new RacingAI('Test2','balanced');
   const blocked=ai2.computeInput(b,wps as never,false,1,0,DT,0,1,[{x:0.5,z:6,speedKmh:40}]);
   check('AI brakes for slow rival ahead', blocked.brake>0 && clear.brake===0, `blocked=${blocked.brake} clear=${clear.brake}`);
+}
+// Low-end perf profiles + fast governor (lag fix)
+{
+  const low = QUALITY_PROFILES.low;
+  check('low profile is true low-end', low.pixelRatioCap <= 0.65 && !low.shadowsEnabled && low.viewDistanceChunks === 1 && low.trafficCount <= 3 && low.anisotropy === 1);
+  check('medium below native res', QUALITY_PROFILES.medium.pixelRatioCap < 1);
+  const gov = new AdaptiveQualityGovernor('high');
+  gov.resetCooldown(0);
+  let next: string | null = null;
+  for (let i = 0; i < 90 && !next; i++) next = gov.tick(1 / 20, 'high', true); // 20fps
+  check('severe lag drops straight to low fast', next === 'low', `next=${next}`);
+  const gov2 = new AdaptiveQualityGovernor('high');
+  gov2.resetCooldown(0);
+  let next2: string | null = null;
+  for (let i = 0; i < 60 * 6 && !next2; i++) next2 = gov2.tick(1 / 60, 'low', true);
+  check('no upgrade without sustained headroom window', next2 === null || next2 === 'medium');
 }
 console.log(`\nAll ${passed} checks passed.`);

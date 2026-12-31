@@ -34,6 +34,8 @@ export class WorldManager {
   private readonly textures: ProceduralTexturePack;
   private mapCatalog: MapModelCatalog | null = null;
   private viewDistanceChunks = 2;
+  private keepExtraRing = 0;
+  private streamFrame = 0;
   private lastPlayerChunkX = Number.NaN;
   private lastPlayerChunkZ = Number.NaN;
   private pendingCoords: Array<{ cx: number; cz: number; distSq: number }> = [];
@@ -63,6 +65,7 @@ export class WorldManager {
     this.sharedGeos = createSharedChunkGeometries();
     this.collisions = collisions;
     this.viewDistanceChunks = QUALITY_PROFILES[quality].viewDistanceChunks;
+    this.keepExtraRing = quality === 'high' ? 1 : 0;
 
     this.buildRoadMeshes();
     const dtRes = buildDowntownRouteDetail(this.roadGroup, this.roads, this.materials);
@@ -634,6 +637,7 @@ export class WorldManager {
 
   public applyQuality(quality: QualityProfile, playerX: number, playerZ: number): void {
     this.viewDistanceChunks = QUALITY_PROFILES[quality].viewDistanceChunks;
+    this.keepExtraRing = quality === 'high' ? 1 : 0;
     this.lastPlayerChunkX = Number.NaN;
     this.updateStreaming(playerX, playerZ, false);
   }
@@ -669,7 +673,9 @@ export class WorldManager {
         // crossing a chunk boundary back/forth doesn't dispose+rebuild
         // the same chunks every crossing (streaming thrash / hitches).
         const [kx, kz] = key.split(',').map(Number);
-        const keep = Math.abs(kx - pcx) <= r + 1 && Math.abs(kz - pcz) <= r + 1;
+        const keep =
+          Math.abs(kx - pcx) <= r + this.keepExtraRing &&
+          Math.abs(kz - pcz) <= r + this.keepExtraRing;
         if (!needed.has(key) && !keep) {
           this.chunkGroup.remove(chunk.group);
           chunk.dispose(this.collisions);
@@ -681,7 +687,12 @@ export class WorldManager {
       this.pendingCoords = queue;
     }
 
-    const budget = syncAll ? this.pendingCoords.length : 1;
+    this.streamFrame++;
+    const budget = syncAll
+      ? this.pendingCoords.length
+      : this.keepExtraRing === 0 && this.streamFrame % 2 === 0
+        ? 0
+        : 1;
     let built = 0;
     while (built < budget && this.pendingCoords.length > 0) {
       const next = this.pendingCoords.shift()!;

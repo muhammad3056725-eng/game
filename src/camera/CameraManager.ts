@@ -37,9 +37,14 @@ export class CameraManager {
   private drivingOrbitYaw = 0.0;
   private drivingOrbitPitch = 0.22;
   private cinematicTime = 0;
+  private farPlane = 1400;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(62, aspect, 0.5, 2600);
+  }
+
+  public applyQuality(farPlane: number): void {
+    this.farPlane = farPlane;
   }
 
   public setAspect(width: number, height: number): void {
@@ -163,7 +168,12 @@ export class CameraManager {
   ): void {
     dt = Number.isFinite(dt) ? Math.min(0.16, Math.max(0.001, dt)) : 1 / 60;
     const inside = this.isInteriorMode();
-    this.setNearPlane(inside ? 0.07 : 0.5); this.camera.far = inside ? 1200 : 2600; this.camera.updateProjectionMatrix();
+    this.setNearPlane(inside ? 0.07 : 0.5);
+    const targetFar = inside ? Math.min(1200, this.farPlane) : this.farPlane;
+    if (Math.abs(this.camera.far - targetFar) > 1) {
+      this.camera.far = targetFar;
+      this.camera.updateProjectionMatrix();
+    }
 
     const px = pose ? pose.x : body.x;
     const py = pose ? pose.y : body.y;

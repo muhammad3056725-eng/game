@@ -43,7 +43,8 @@ export function detectDeviceCapability(isSoftwareGl: boolean): DeviceCapabilityR
   const isDesktopDiscrete =
     /RTX|GTX|Radeon RX|RX\s?\d{4}|Apple M[1-9]|Intel Arc/i.test(gpuHint);
   const isWeakMobile =
-    /Mali-G5|Mali-T|Adreno\s?(3|4|5|6[012])|PowerVR|HD Graphics (4|5|6)\d\d/i.test(gpuHint);
+    /Mali-G5|Mali-T|Mali-4|Adreno\s?(3|4|5|6[012])|PowerVR|HD Graphics (4|5|6)\d\d|Intel.*(HD|UHD) Graphics (4|5|6|7)\d\d/i.test(gpuHint);
+  const isStrongMobile = /Adreno\s?(7\d\d|8\d\d)|Mali-G7|Apple A1[5-9]|Apple M[1-9]/i.test(gpuHint);
   const isMobileUa =
     typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 
@@ -52,8 +53,11 @@ export function detectDeviceCapability(isSoftwareGl: boolean): DeviceCapabilityR
     tier = 'high';
   } else if (
     isWeakMobile ||
-    (memoryGb !== null && memoryGb <= 3) ||
-    cores <= 2
+    (memoryGb !== null && memoryGb <= 4) ||
+    cores <= 4 ||
+    // Unknown mobile GPU: start Low, governor upgrades only with headroom.
+    // Starting Medium on a weak phone = hard lag before first downgrade.
+    (isMobileUa && !isStrongMobile)
   ) {
     tier = 'low';
   } else if (!isMobileUa && cores >= 8 && (memoryGb === null || memoryGb >= 8)) {
@@ -77,7 +81,7 @@ export function detectDeviceCapability(isSoftwareGl: boolean): DeviceCapabilityR
 export class AdaptiveQualityGovernor {
   private sampleTime = 0;
   private sampleFrames = 0;
-  private cooldown = 5.0; // wait a few seconds after spawn/transition
+  private cooldown = 2.0; // brief settle after spawn/transition
   private stableHighTimer = 0;
   private lowStreakTimer = 0;
   private readonly maxTierIndex: number;
@@ -86,7 +90,7 @@ export class AdaptiveQualityGovernor {
     this.maxTierIndex = Math.max(0, TIER_ORDER.indexOf(maxTier));
   }
 
-  public resetCooldown(seconds = 6.0): void {
+  public resetCooldown(seconds = 3.0): void {
     this.cooldown = seconds;
     this.sampleTime = 0;
     this.sampleFrames = 0;
@@ -110,7 +114,7 @@ export class AdaptiveQualityGovernor {
     this.sampleTime += clampedDt;
     this.sampleFrames++;
 
-    if (this.sampleTime < 1.5) return null;
+    if (this.sampleTime < 1.0) return null;
 
     const avgFps = this.sampleFrames / this.sampleTime;
     const windowDt = this.sampleTime;
@@ -119,11 +123,17 @@ export class AdaptiveQualityGovernor {
 
     const curIdx = TIER_ORDER.indexOf(current);
 
-    if (avgFps < 40 && curIdx > 0) {
+    if (avgFps < 42 && curIdx > 0) {
       this.lowStreakTimer += windowDt;
       this.stableHighTimer = 0;
-      if (this.lowStreakTimer >= 3.0) {
-        this.resetCooldown(9.0);
+      // Severe lag: drop straight to Low in one step. Mild lag: one notch
+      // after ~2s. Old behaviour took 10-20s to reach Low.
+      if (avgFps < 26) {
+        this.resetCooldown(8.0);
+        return 'low';
+      }
+      if (this.lowStreakTimer >= 2.0) {
+        this.resetCooldown(6.0);
         return TIER_ORDER[curIdx - 1];
       }
     } else if (avgFps >= 56 && curIdx < this.maxTierIndex) {

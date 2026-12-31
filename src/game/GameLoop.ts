@@ -14,6 +14,7 @@ export class GameLoop {
   private readonly callbacks: GameLoopCallbacks;
   private readonly isSoftwareGl: boolean;
   private readonly getGlContext: () => WebGL2RenderingContext | WebGLRenderingContext;
+  private maxSteps = MAX_PHYSICS_STEPS;
 
   constructor(
     callbacks: GameLoopCallbacks,
@@ -23,6 +24,10 @@ export class GameLoop {
     this.callbacks = callbacks;
     this.isSoftwareGl = isSoftwareGl;
     this.getGlContext = getGlContext;
+  }
+
+  public setMaxSteps(n: number): void {
+    this.maxSteps = Math.max(1, Math.min(MAX_PHYSICS_STEPS, Math.floor(n) || 1));
   }
 
   public start(): void {
@@ -81,7 +86,7 @@ export class GameLoop {
 
     this.accumulator += frameDt;
     let steps = 0;
-    while (this.accumulator >= FIXED_PHYSICS_DT && steps < MAX_PHYSICS_STEPS) {
+    while (this.accumulator >= FIXED_PHYSICS_DT && steps < this.maxSteps) {
       this.callbacks.onFixedStep(FIXED_PHYSICS_DT);
       this.accumulator -= FIXED_PHYSICS_DT;
       steps++;

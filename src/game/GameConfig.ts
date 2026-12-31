@@ -11,6 +11,8 @@ export interface QualityConfig {
   antialias: boolean;
   envMapIntensity: number;
   lodDistance: number;
+  anisotropy: number;
+  farPlane: number;
 }
 
 export const QUALITY_PROFILES: Record<QualityProfile, QualityConfig> = {
@@ -25,30 +27,38 @@ export const QUALITY_PROFILES: Record<QualityProfile, QualityConfig> = {
     antialias: true,
     envMapIntensity: 1.0,
     lodDistance: 480,
+    anisotropy: 4,
+    farPlane: 2600,
   },
   medium: {
-    pixelRatioCap: 1.0,
+    pixelRatioCap: 0.85,
     shadowsEnabled: true,
     shadowMapSize: 512,
-    trafficCount: 8,
+    trafficCount: 6,
     viewDistanceChunks: 2,
-    rainCount: 420,
-    smokePoolSize: 40,
-    antialias: true,
-    envMapIntensity: 0.9,
-    lodDistance: 360,
+    rainCount: 300,
+    smokePoolSize: 32,
+    antialias: false,
+    envMapIntensity: 0.85,
+    lodDistance: 320,
+    anisotropy: 2,
+    farPlane: 1400,
   },
   low: {
-    pixelRatioCap: 0.8,
+    // True low-end mode: sub-native resolution, 3x3 chunks, no shadows,
+    // minimal traffic/particles. Auto-governor lands here within ~2s of lag.
+    pixelRatioCap: 0.65,
     shadowsEnabled: false,
-    shadowMapSize: 512,
-    trafficCount: 5,
-    viewDistanceChunks: 2,
-    rainCount: 220,
-    smokePoolSize: 24,
+    shadowMapSize: 256,
+    trafficCount: 3,
+    viewDistanceChunks: 1,
+    rainCount: 100,
+    smokePoolSize: 16,
     antialias: false,
-    envMapIntensity: 0.75,
-    lodDistance: 260,
+    envMapIntensity: 0.6,
+    lodDistance: 220,
+    anisotropy: 1,
+    farPlane: 900,
   },
 };
 

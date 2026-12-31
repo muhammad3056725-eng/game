@@ -50,7 +50,8 @@ export class ApexRenderer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
-    this.renderer.shadowMap.type = this.isSoftwareGl ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap; // Phase 3 soft shadows
+    this.renderer.shadowMap.type =
+      !this.isSoftwareGl && initialQuality === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     this.shadowsEnabled = !this.isSoftwareGl && quality.shadowsEnabled;
     this.renderer.shadowMap.enabled = this.shadowsEnabled;
 
@@ -105,6 +106,8 @@ export class ApexRenderer {
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, cfg.pixelRatioCap)
     );
+    this.renderer.shadowMap.type =
+      !this.isSoftwareGl && quality === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     const nextShadows = !this.isSoftwareGl && cfg.shadowsEnabled;
     if (nextShadows !== this.shadowsEnabled) {
       this.shadowsEnabled = nextShadows;

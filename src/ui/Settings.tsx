@@ -45,7 +45,45 @@ export function Settings({ game }: SettingsProps) {
         <div className="max-w-3xl mx-auto space-y-8">
           {/* Performance & Graphics */}
           <section className="space-y-3">
-            <h3 className="text-sm font-semibold text-white">Graphics Quality</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-white">Graphics Quality</h3>
+                <p className="text-[11px] text-stone-400">
+                  Detected device tier:{' '}
+                  <span className="text-amber-300 font-medium">
+                    {game.getDeviceCapability().label}
+                  </span>{' '}
+                  ({game.getDeviceCapability().cores} cores
+                  {game.getDeviceCapability().memoryGb
+                    ? ` · ${game.getDeviceCapability().memoryGb} GB RAM`
+                    : ''}
+                  )
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <label className="flex items-center gap-2 text-xs text-stone-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={s.autoQuality !== false}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        game.detectAndApplyDeviceQuality();
+                      } else {
+                        game.updateSettings({ autoQuality: false });
+                      }
+                    }}
+                    className="accent-amber-500"
+                  />
+                  Auto-Match Device Power
+                </label>
+                <button
+                  onClick={() => game.detectAndApplyDeviceQuality()}
+                  className="px-2.5 py-1 text-[11px] font-medium border border-white/15 text-stone-200 hover:border-amber-400/60 cursor-pointer"
+                >
+                  Re-detect
+                </button>
+              </div>
+            </div>
             <div className="grid grid-cols-3 gap-2">
               {(['high', 'medium', 'low'] as QualityProfile[]).map((q) => (
                 <button

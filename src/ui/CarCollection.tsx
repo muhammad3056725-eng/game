@@ -65,7 +65,7 @@ export function CarCollection({ game }: CarCollectionProps) {
                     {v.name}
                   </div>
                   <div className="text-xs text-stone-400 mb-3">
-                    {v.manufacturer} · {stats.powerHp} HP · {stats.topSpeedKmh} km/h
+                    {v.brandHomage} · {stats.powerHp} HP
                   </div>
                 </div>
 

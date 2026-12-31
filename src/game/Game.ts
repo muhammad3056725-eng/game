@@ -15,13 +15,14 @@ import { ParticleSystem } from '../rendering/Particles';
 import { ApexRenderer } from '../rendering/Renderer';
 import { getRaceEvent, RACE_EVENTS } from '../racing/RaceEvent';
 import { RaceManager } from '../racing/RaceManager';
+import { AdaptiveQualityGovernor, detectDeviceCapability, DeviceCapabilityReport } from '../utils/DeviceTier';
 import { lerp, lerpAngle } from '../utils/MathUtils';
 import { PerformanceMonitor } from '../utils/PerformanceMonitor';
 import { createProceduralTextures, ProceduralTexturePack } from '../utils/ProceduralTextures';
 import { VehicleMesh } from '../vehicles/Vehicle';
 import { computeEffectiveSpec } from '../vehicles/VehicleConfig';
 import { emptyVehicleInput } from '../vehicles/VehicleController';
-import { getVehicleDefaultCustom, getVehicleSpec, VEHICLE_REGISTRY } from '../vehicles/VehicleRegistry';
+import { DEFAULT_ACTIVE_VEHICLE_ID, getVehicleDefaultCustom, getVehicleSpec, VEHICLE_REGISTRY } from '../vehicles/VehicleRegistry';
 import { DayNightCycle } from '../world/DayNightCycle';
 import { WeatherSystem } from '../world/Weather';
 import { WorldManager } from '../world/WorldManager';
@@ -31,6 +32,8 @@ import { useApexStore } from './store';
 import {
   CameraMode,
   GameSettings,
+  GarageCameraPreset,
+  GarageTheme,
   MinimapEntity,
   NearbyPrompt,
   PlayerProfile,
@@ -63,22 +66,40 @@ export class ProjectApexGame {
   private races: RaceManager;
   private audio: AudioManager;
   private loop: GameLoop;
+  private readonly deviceCap: DeviceCapabilityReport;
+  private readonly adaptiveGov: AdaptiveQualityGovernor;
 
   private playerMesh!: VehicleMesh;
   private playerBody!: VehiclePhysicsBody;
   private garageMesh: VehicleMesh | null = null;
   private garageStageGroup = new THREE.Group();
-  private garageShowcaseId = 'apex-gt4';
+  private garageKeyLight!: THREE.PointLight;
+  private garageCoolLight!: THREE.PointLight;
+  private garageFloorMat!: THREE.MeshStandardMaterial;
+  private garageWallMat!: THREE.MeshStandardMaterial;
+  private garageRimMat!: THREE.MeshBasicMaterial;
+  private garageStripMats: THREE.MeshBasicMaterial[] = [];
+  private garageShowcaseId = DEFAULT_ACTIVE_VEHICLE_ID;
+  public garageTheme: GarageTheme = 'studio';
+  public garageLightsOn = true;
+  public garageBrakesOn = false;
+  public garageSpin = true;
+  private garageRevBoost = 0;
 
   private profile!: PlayerProfile;
   private hudTimer = 0;
   private lastCountdownVal = -1;
   private smokeTimer = 0;
+  private emberTimer = 0;
+  private takedownCount = 0;
+  private takedownLabel: string | null = null;
+  private takedownBannerTimer = 0;
   private saveDebounceTimer: number | null = null;
   private disposed = false;
   private initialized = false;
   private currentScreen: ScreenMode = 'loading';
   private _followPos = new THREE.Vector3();
+  private _interpPose = { x: 0, y: 0, z: 0, yaw: 0 };
 
   constructor(container: HTMLElement) {
     useApexStore.getState().setLoading(12, 'Initializing renderer');
@@ -92,12 +113,14 @@ export class ProjectApexGame {
       },
     });
     this.apexRenderer.applyEnvironment(this.scene);
+    this.deviceCap = detectDeviceCapability(this.apexRenderer.isSoftwareGl);
+    this.adaptiveGov = new AdaptiveQualityGovernor(this.deviceCap.tier);
 
     useApexStore.getState().setLoading(30, 'Synthesizing procedural materials');
     this.textures = createProceduralTextures(this.apexRenderer.getMaxAnisotropy());
 
     this.lighting = new LightingRig(this.scene, 'medium', this.apexRenderer.isSoftwareGl);
-    this.sky = new EnvironmentSky(this.scene);
+    this.sky = new EnvironmentSky(this.scene, this.textures.waterNormalMap);
 
     const q = QUALITY_PROFILES.medium;
     this.particles = new ParticleSystem(this.scene, this.textures.smokeSprite, q.smokePoolSize, q.rainCount);
@@ -132,6 +155,7 @@ export class ProjectApexGame {
     this.buildGarageStage();
     this.bindInputCallbacks();
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleGlobalKey);
 
     // Subscribe to screen changes from React UI
     this.loop = new GameLoop(
@@ -151,6 +175,17 @@ export class ProjectApexGame {
     this.profile = await this.saveManager.loadProfile();
     if (this.disposed) return;
 
+    if (this.profile.settings.autoQuality !== false) {
+      this.profile = {
+        ...this.profile,
+        settings: {
+          ...this.profile.settings,
+          quality: this.deviceCap.tier,
+          autoQuality: true,
+        },
+      };
+    }
+
     this.applyAllSettings(this.profile.settings);
     this.spawnPlayerVehicle(this.profile.activeVehicleId, 0, 18, 0);
     this.rebuildGarageVehicle(this.profile.activeVehicleId);
@@ -169,56 +204,61 @@ export class ProjectApexGame {
     this.garageStageGroup.position.copy(GARAGE_STAGE_POS);
 
     // Showroom polished floor
+    this.garageFloorMat = new THREE.MeshStandardMaterial({
+      map: this.textures.garageFloorMap,
+      roughness: 0.24,
+      metalness: 0.35,
+    });
     const floor = new THREE.Mesh(
       new THREE.CylinderGeometry(16, 16, 0.3, 48),
-      new THREE.MeshStandardMaterial({
-        map: this.textures.garageFloorMap,
-        roughness: 0.24,
-        metalness: 0.35,
-      })
+      this.garageFloorMat
     );
     floor.position.y = -0.15;
     floor.receiveShadow = true;
     this.garageStageGroup.add(floor);
 
     // Rotating turntable rim accent
+    this.garageRimMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide });
     const rim = new THREE.Mesh(
       new THREE.RingGeometry(4.0, 4.18, 48),
-      new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide })
+      this.garageRimMat
     );
     rim.rotation.x = -Math.PI / 2;
     rim.position.y = 0.02;
     this.garageStageGroup.add(rim);
 
     // Architectural backdrop ring
+    this.garageWallMat = new THREE.MeshStandardMaterial({
+      color: 0x11151d,
+      roughness: 0.85,
+      metalness: 0.2,
+      side: THREE.BackSide,
+    });
     const wall = new THREE.Mesh(
       new THREE.CylinderGeometry(15.5, 15.5, 8.5, 32, 1, true),
-      new THREE.MeshStandardMaterial({
-        color: 0x11151d,
-        roughness: 0.85,
-        metalness: 0.2,
-        side: THREE.BackSide,
-      })
+      this.garageWallMat
     );
     wall.position.y = 4.2;
     this.garageStageGroup.add(wall);
 
     // Overhead LED strip bars
+    this.garageStripMats = [];
     for (let i = -2; i <= 2; i++) {
-      const strip = new THREE.Mesh(
-        new THREE.BoxGeometry(0.18, 0.08, 12),
-        new THREE.MeshBasicMaterial({ color: 0xf1f5f9 })
-      );
+      const stripMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
+      this.garageStripMats.push(stripMat);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 12), stripMat);
       strip.position.set(i * 2.2, 6.2, 0);
       this.garageStageGroup.add(strip);
     }
 
-    // Studio key & rim point lights
-    const key = new THREE.PointLight(0xfff4e0, 85, 35, 1.4);
-    key.position.set(6, 5.5, 6);
-    const cool = new THREE.PointLight(0x9bc7ff, 55, 35, 1.4);
-    cool.position.set(-6, 4.8, -5);
-    this.garageStageGroup.add(key, cool);
+    // Studio key & rim point lights (disabled outside garage so world shader skips them!)
+    this.garageKeyLight = new THREE.PointLight(0xfff4e0, 110, 40, 1.35);
+    this.garageKeyLight.position.set(6, 5.5, 6);
+    this.garageKeyLight.visible = false;
+    this.garageCoolLight = new THREE.PointLight(0x9bc7ff, 70, 40, 1.35);
+    this.garageCoolLight.position.set(-6, 4.8, -5);
+    this.garageCoolLight.visible = false;
+    this.garageStageGroup.add(this.garageKeyLight, this.garageCoolLight);
 
     this.garageStageGroup.visible = false;
     this.scene.add(this.garageStageGroup);
@@ -257,23 +297,36 @@ export class ProjectApexGame {
     this.cameraMgr.setAspect(width, height);
   };
 
+  private handleGlobalKey = (e: KeyboardEvent): void => {
+    if (e.key === 'F3') {
+      e.preventDefault();
+      useApexStore.getState().togglePerfOverlay();
+    }
+  };
+
   public unlockAudio(): void {
     this.audio.unlock();
   }
 
   public setScreen(screen: ScreenMode): void {
     this.currentScreen = screen;
+    this.input.clearAll();
     useApexStore.getState().setScreen(screen);
 
     const inGarageView = screen === 'garage' || screen === 'collection';
     this.garageStageGroup.visible = inGarageView;
+    this.garageKeyLight.visible = inGarageView;
+    this.garageCoolLight.visible = inGarageView;
     this.world.chunkGroup.visible = !inGarageView;
     this.world.roadGroup.visible = !inGarageView;
     this.world.markerGroup.visible = !inGarageView;
     this.sky.waterMesh.visible = !inGarageView;
+    this.sky.vistaRing.visible = !inGarageView;
 
     if (inGarageView && this.garageShowcaseId) {
       this.rebuildGarageVehicle(this.garageShowcaseId);
+    } else if (screen === 'playing' && this.playerBody) {
+      this.cameraMgr.snapToVehicle(this.playerBody);
     }
   }
 
@@ -331,8 +384,91 @@ export class ProjectApexGame {
     return next;
   }
 
+  public setCameraMode(mode: CameraMode): void {
+    this.cameraMgr.setMode(mode);
+    this.updateSettings({ cameraMode: mode });
+  }
+
+  public setGarageCameraPreset(preset: GarageCameraPreset): void {
+    this.cameraMgr.setGaragePreset(preset);
+    if (this.garageMesh) {
+      this.garageMesh.setInteriorCameraActive(preset === 'interior');
+    }
+  }
+
+  public setGarageTheme(theme: GarageTheme): void {
+    this.garageTheme = theme;
+    if (theme === 'studio') {
+      this.garageFloorMat.color.setHex(0xffffff);
+      this.garageFloorMat.roughness = 0.24;
+      this.garageWallMat.color.setHex(0x11151d);
+      this.garageRimMat.color.setHex(0xf59e0b);
+      this.garageKeyLight.color.setHex(0xfff4e0);
+      this.garageKeyLight.intensity = 110;
+      this.garageCoolLight.color.setHex(0x9bc7ff);
+      this.garageCoolLight.intensity = 70;
+      this.garageStripMats.forEach((m) => m.color.setHex(0xf1f5f9));
+    } else if (theme === 'daylight') {
+      this.garageFloorMat.color.setHex(0xd4d8dd);
+      this.garageFloorMat.roughness = 0.36;
+      this.garageWallMat.color.setHex(0xb8c8d8);
+      this.garageRimMat.color.setHex(0x0284c7);
+      this.garageKeyLight.color.setHex(0xffffff);
+      this.garageKeyLight.intensity = 160;
+      this.garageCoolLight.color.setHex(0xdbeafe);
+      this.garageCoolLight.intensity = 120;
+      this.garageStripMats.forEach((m) => m.color.setHex(0xffffff));
+    } else if (theme === 'neon') {
+      this.garageFloorMat.color.setHex(0x2a2f3d);
+      this.garageFloorMat.roughness = 0.14;
+      this.garageWallMat.color.setHex(0x090b16);
+      this.garageRimMat.color.setHex(0x06b6d4);
+      this.garageKeyLight.color.setHex(0x38bdf8);
+      this.garageKeyLight.intensity = 125;
+      this.garageCoolLight.color.setHex(0xf43f5e);
+      this.garageCoolLight.intensity = 95;
+      this.garageStripMats.forEach((m, idx) => m.color.setHex(idx % 2 === 0 ? 0x06b6d4 : 0xf43f5e));
+    } else {
+      // Clean white photography cyclorama
+      this.garageFloorMat.color.setHex(0xefefef);
+      this.garageFloorMat.roughness = 0.55;
+      this.garageWallMat.color.setHex(0xe5e7eb);
+      this.garageRimMat.color.setHex(0x18181b);
+      this.garageKeyLight.color.setHex(0xffffff);
+      this.garageKeyLight.intensity = 175;
+      this.garageCoolLight.color.setHex(0xf8fafc);
+      this.garageCoolLight.intensity = 135;
+      this.garageStripMats.forEach((m) => m.color.setHex(0xffffff));
+    }
+  }
+
+  public toggleGarageLights(): boolean {
+    this.garageLightsOn = !this.garageLightsOn;
+    return this.garageLightsOn;
+  }
+
+  public toggleGarageBrakes(): boolean {
+    this.garageBrakesOn = !this.garageBrakesOn;
+    return this.garageBrakesOn;
+  }
+
+  public toggleGarageSpin(): boolean {
+    this.garageSpin = !this.garageSpin;
+    return this.garageSpin;
+  }
+
+  public revGarageEngine(): void {
+    this.audio.unlock();
+    this.garageRevBoost = 1.0;
+    this.audio.playBlowOff(0.75);
+  }
+
   public addGarageOrbit(dx: number, dy: number): void {
     this.cameraMgr.addGarageOrbitDelta(dx, dy);
+  }
+
+  public addDrivingOrbit(dx: number, dy: number): void {
+    this.cameraMgr.addDrivingOrbitDelta(dx, dy);
   }
 
   private spawnPlayerVehicle(vehicleId: string, x: number, z: number, yaw: number): void {
@@ -347,12 +483,21 @@ export class ProjectApexGame {
     this.playerMesh = new VehicleMesh(baseSpec, custom, this.textures.contactShadow, {
       isPlayer: true,
       castShadow: !this.apexRenderer.isSoftwareGl,
+      detailMaps: {
+        tireTreadMap: this.textures.tireTreadMap,
+        tireTreadBump: this.textures.tireTreadBump,
+        carbonFiberMap: this.textures.carbonFiberMap,
+        carbonFiberBump: this.textures.carbonFiberBump,
+        brakeRotorMap: this.textures.brakeRotorMap,
+        lightGlowSprite: this.textures.lightGlowSprite,
+      },
     });
     const y = this.world.terrain.getHeightAt(x, z);
     this.playerBody = new VehiclePhysicsBody(eff, x, y, z, yaw);
     this.playerMesh.root.position.set(x, y, z);
     this.playerMesh.root.rotation.y = yaw;
     this.scene.add(this.playerMesh.root);
+    this.audio.setEngineProfile(baseSpec.designId, baseSpec.soundType);
     this.cameraMgr.snapToVehicle(this.playerBody);
   }
 
@@ -366,11 +511,23 @@ export class ProjectApexGame {
     const baseSpec = getVehicleSpec(vehicleId);
     const custom = this.profile.customizations[vehicleId] || getVehicleDefaultCustom(vehicleId);
     this.garageMesh = new VehicleMesh(baseSpec, custom, this.textures.contactShadow, {
-      isPlayer: false,
+      isPlayer: true,
       castShadow: !this.apexRenderer.isSoftwareGl,
+      detailMaps: {
+        tireTreadMap: this.textures.tireTreadMap,
+        tireTreadBump: this.textures.tireTreadBump,
+        carbonFiberMap: this.textures.carbonFiberMap,
+        carbonFiberBump: this.textures.carbonFiberBump,
+        brakeRotorMap: this.textures.brakeRotorMap,
+        lightGlowSprite: this.textures.lightGlowSprite,
+      },
     });
+    if (this.garageMesh.headlightSpot) {
+      this.garageMesh.headlightSpot.visible = false;
+    }
     this.garageMesh.root.position.set(0, 0, 0);
     this.garageStageGroup.add(this.garageMesh.root);
+    this.audio.setEngineProfile(baseSpec.designId, baseSpec.soundType);
   }
 
   public selectActiveVehicle(vehicleId: string): void {
@@ -401,6 +558,10 @@ export class ProjectApexGame {
         ...this.profile.customizations,
         [vehicleId]: getVehicleDefaultCustom(vehicleId),
       },
+      unlockedParts: {
+        ...(this.profile.unlockedParts || {}),
+        [vehicleId]: { spoilers: [0], bodyKits: [0], rimStyles: [0] },
+      },
     };
     this.spawnPlayerVehicle(vehicleId, this.playerBody.x, this.playerBody.z, this.playerBody.yaw);
     this.rebuildGarageVehicle(vehicleId);
@@ -418,17 +579,41 @@ export class ProjectApexGame {
       upgrades: partial.upgrades ? { ...partial.upgrades } : { ...existing.upgrades },
     };
 
-    // Charge for cosmetic unlock changes if owned
+    // Charge for cosmetic unlock changes only once per vehicle
     if (this.profile.ownedVehicles.includes(vehicleId)) {
+      const existingParts = this.profile.unlockedParts?.[vehicleId] || {
+        spoilers: [0, existing.spoilerStyle],
+        bodyKits: [0, existing.bodyKit],
+        rimStyles: [0, existing.rimStyle],
+      };
+      const nextSpoilers = new Set<number>([0, ...existingParts.spoilers]);
+      const nextBodyKits = new Set<number>([0, ...existingParts.bodyKits]);
+      const nextRimStyles = new Set<number>([0, ...existingParts.rimStyles]);
+
       let cost = 0;
-      if (partial.spoilerStyle !== undefined && partial.spoilerStyle !== existing.spoilerStyle) {
+      if (
+        partial.spoilerStyle !== undefined &&
+        partial.spoilerStyle !== existing.spoilerStyle &&
+        !nextSpoilers.has(partial.spoilerStyle)
+      ) {
         cost += COSMETIC_PRICES.spoiler[partial.spoilerStyle] || 0;
+        nextSpoilers.add(partial.spoilerStyle);
       }
-      if (partial.bodyKit !== undefined && partial.bodyKit !== existing.bodyKit) {
+      if (
+        partial.bodyKit !== undefined &&
+        partial.bodyKit !== existing.bodyKit &&
+        !nextBodyKits.has(partial.bodyKit)
+      ) {
         cost += COSMETIC_PRICES.bodyKit[partial.bodyKit] || 0;
+        nextBodyKits.add(partial.bodyKit);
       }
-      if (partial.rimStyle !== undefined && partial.rimStyle !== existing.rimStyle) {
+      if (
+        partial.rimStyle !== undefined &&
+        partial.rimStyle !== existing.rimStyle &&
+        !nextRimStyles.has(partial.rimStyle)
+      ) {
         cost += COSMETIC_PRICES.rimStyle[partial.rimStyle] || 0;
+        nextRimStyles.add(partial.rimStyle);
       }
       if (cost > 0 && this.profile.credits < cost) {
         useApexStore.getState().showToast(`Need ${cost.toLocaleString()} CR for this part`);
@@ -440,6 +625,14 @@ export class ProjectApexGame {
         customizations: {
           ...this.profile.customizations,
           [vehicleId]: next,
+        },
+        unlockedParts: {
+          ...(this.profile.unlockedParts || {}),
+          [vehicleId]: {
+            spoilers: Array.from(nextSpoilers),
+            bodyKits: Array.from(nextBodyKits),
+            rimStyles: Array.from(nextRimStyles),
+          },
         },
       };
       if (vehicleId === this.profile.activeVehicleId) {
@@ -488,15 +681,36 @@ export class ProjectApexGame {
     useApexStore.getState().showToast('Vehicle repaired');
   }
 
+  public getDeviceCapability(): DeviceCapabilityReport {
+    return this.deviceCap;
+  }
+
+  public detectAndApplyDeviceQuality(): void {
+    this.adaptiveGov.resetCooldown(6.0);
+    this.updateSettings({
+      quality: this.deviceCap.tier,
+      autoQuality: true,
+    });
+    useApexStore
+      .getState()
+      .showToast(`Matched device power: ${this.deviceCap.label} quality`);
+  }
+
   public updateSettings(partial: Partial<GameSettings>): void {
+    const manualQualityPick =
+      partial.quality !== undefined && partial.autoQuality === undefined;
     const merged: GameSettings = {
       ...this.profile.settings,
       ...partial,
+      ...(manualQualityPick ? { autoQuality: false } : {}),
       audio: {
         ...this.profile.settings.audio,
         ...(partial.audio || {}),
       },
     };
+    if (partial.quality !== undefined || partial.autoQuality !== undefined) {
+      this.adaptiveGov.resetCooldown(6.0);
+    }
     this.profile = { ...this.profile, settings: merged };
     this.applyAllSettings(merged);
     useApexStore.getState().updateSettingsLocal(merged);
@@ -568,6 +782,44 @@ export class ProjectApexGame {
     }
   }
 
+  private triggerTakedown(
+    label: string,
+    x: number,
+    y: number,
+    z: number,
+    hitBody?: VehiclePhysicsBody | null
+  ): void {
+    if (this.playerBody.takedownCooldown > 0) return;
+    this.playerBody.takedownCooldown = 2.0;
+    this.takedownCount += 1;
+    this.takedownLabel = `${label}  +1,500 CR`;
+    this.takedownBannerTimer = 2.2;
+
+    const nextXp = this.profile.xp + 120;
+    this.profile = {
+      ...this.profile,
+      credits: this.profile.credits + 1500,
+      xp: nextXp,
+      level: xpToLevel(nextXp),
+    };
+    this.playerBody.nitro = 1.0;
+    this.commitProfile();
+
+    this.particles.spawnExplosion(x, y + 0.75, z);
+    this.audio.playCollision(16);
+    this.audio.playCheckpoint(true);
+
+    if (hitBody) {
+      const dx = hitBody.x - this.playerBody.x;
+      const dz = hitBody.z - this.playerBody.z;
+      const len = Math.max(0.5, Math.hypot(dx, dz));
+      hitBody.vx += (dx / len) * 14;
+      hitBody.vz += (dz / len) * 14;
+      hitBody.angularVelY += (Math.random() > 0.5 ? 1 : -1) * 5.2;
+      hitBody.vy = Math.max(hitBody.vy, 3.2);
+    }
+  }
+
   private fixedStep = (dt: number): void => {
     if (!this.initialized) return;
     this.perf.beginPhysics();
@@ -579,18 +831,53 @@ export class ProjectApexGame {
 
     if (playing) {
       const rawInput = this.input.sampleVehicleInput(settings.touchSensitivity);
-      const input = this.races.isCountdownBlocking()
-        ? { ...emptyVehicleInput(), throttle: rawInput.throttle * 0.2 }
+      const blocking = this.races.isCountdownBlocking();
+      const input = blocking
+        ? { ...emptyVehicleInput(), throttle: rawInput.throttle }
         : rawInput;
 
       const stepRes = this.physics.stepVehicle(
         this.playerBody,
         dt,
-        this.races.isCountdownBlocking() ? { ...input, throttle: 0, brake: 1 } : input,
+        input,
         settings.handling,
         weatherCfg.gripMultiplier,
-        settings.manualTransmission
+        settings.manualTransmission,
+        blocking
       );
+
+      if (this.takedownBannerTimer > 0) {
+        this.takedownBannerTimer = Math.max(0, this.takedownBannerTimer - dt);
+      }
+
+      if (stepRes.hitBoostPad) {
+        this.particles.spawnBurst(
+          this.playerBody.x,
+          this.playerBody.y + 0.4,
+          this.playerBody.z,
+          16,
+          0.18,
+          0.88,
+          1.0,
+          11
+        );
+        this.audio.playCheckpoint(false);
+        useApexStore.getState().showToast('BOOST PAD — NITRO FULL!');
+      }
+
+      if (this.playerBody.justLanded) {
+        this.particles.spawnBurst(
+          this.playerBody.x,
+          this.playerBody.y + 0.2,
+          this.playerBody.z,
+          14,
+          1.0,
+          0.74,
+          0.25,
+          9
+        );
+        this.audio.playCollision(6);
+      }
 
       if (stepRes.hitStatic && stepRes.impactIntensity > 1.4) {
         this.playerMesh.damage.applyImpact(
@@ -599,14 +886,26 @@ export class ProjectApexGame {
           stepRes.impactIntensity
         );
         this.audio.playCollision(stepRes.impactIntensity);
+        if (stepRes.impactIntensity > 4.0) {
+          this.particles.spawnBurst(
+            this.playerBody.x + Math.sin(this.playerBody.yaw) * 1.4,
+            this.playerBody.y + 0.55,
+            this.playerBody.z + Math.cos(this.playerBody.yaw) * 1.4,
+            10,
+            1.0,
+            0.68,
+            0.18,
+            10
+          );
+        }
       }
 
       if (this.playerBody.justShifted) {
         this.audio.playShift();
       }
 
-      // Accumulate distance
-      this.profile.totalDistanceKm += (this.playerBody.forwardSpeed * dt) / 1000;
+      // Accumulate total distance driven (reversing still adds driven distance)
+      this.profile.totalDistanceKm += (Math.abs(this.playerBody.forwardSpeed) * dt) / 1000;
 
       // Update race manager
       const prevBest = this.races.currentEvent
@@ -626,6 +925,16 @@ export class ProjectApexGame {
       }
       if (raceStep.maxImpact > 1.5) {
         this.audio.playCollision(raceStep.maxImpact);
+        const tkThreshold = this.playerBody.nitroActive ? 5.5 : 8.5;
+        if (raceStep.hitBody && raceStep.maxImpact >= tkThreshold) {
+          this.triggerTakedown(
+            'RIVAL TAKEDOWN!',
+            raceStep.hitBody.x,
+            raceStep.hitBody.y,
+            raceStep.hitBody.z,
+            raceStep.hitBody
+          );
+        }
       }
 
       // Countdown beep cues
@@ -667,16 +976,22 @@ export class ProjectApexGame {
       }
 
       // Traffic AI
-      const trafficImpact = this.traffic.update(
+      const trafficRes = this.traffic.update(
         dt,
         this.playerBody,
         this.physics,
         timeCfg.nightFactor,
         !this.races.active || this.races.currentEvent?.type !== 'drag'
       );
-      if (trafficImpact > 1.5) {
-        this.playerMesh.damage.applyImpact(0, 0.8, trafficImpact);
-        this.audio.playCollision(trafficImpact);
+      if (trafficRes.maxImpact > 1.5) {
+        this.playerMesh.damage.applyImpact(0, 0.8, trafficRes.maxImpact);
+        this.audio.playCollision(trafficRes.maxImpact);
+        const tkThreshold = this.playerBody.nitroActive ? 5.5 : 8.5;
+        if (trafficRes.hitVehicle && trafficRes.maxImpact >= tkThreshold) {
+          const tv = trafficRes.hitVehicle;
+          this.triggerTakedown('TRAFFIC WRECK!', tv.body.x, tv.body.y, tv.body.z);
+          tv.t = Math.max(0.05, Math.min(0.95, tv.t + (tv.forward ? -0.06 : 0.06)));
+        }
       }
 
       // Police AI
@@ -690,6 +1005,41 @@ export class ProjectApexGame {
       );
       if (policeRes.maxImpact > 1.5) {
         this.audio.playCollision(policeRes.maxImpact);
+        const tkThreshold = this.playerBody.nitroActive ? 5.5 : 8.5;
+        if (policeRes.hitBody && policeRes.maxImpact >= tkThreshold) {
+          this.triggerTakedown(
+            'COP TAKEDOWN!',
+            policeRes.hitBody.x,
+            policeRes.hitBody.y,
+            policeRes.hitBody.z,
+            policeRes.hitBody
+          );
+        }
+      }
+
+      // Cross-group AI collisions (opponents ↔ traffic, police ↔ traffic, opponents ↔ police)
+      const trafficVisible = !this.races.active || this.races.currentEvent?.type !== 'drag';
+      const activePolice = this.police.getActiveBodies();
+      if (trafficVisible && this.races.opponents.length > 0) {
+        for (let i = 0; i < this.races.opponents.length; i++) {
+          for (let j = 0; j < this.traffic.vehicles.length; j++) {
+            this.physics.resolveVehiclePair(this.races.opponents[i].body, this.traffic.vehicles[j].body);
+          }
+        }
+      }
+      if (activePolice.length > 0) {
+        if (trafficVisible) {
+          for (let i = 0; i < activePolice.length; i++) {
+            for (let j = 0; j < this.traffic.vehicles.length; j++) {
+              this.physics.resolveVehiclePair(activePolice[i], this.traffic.vehicles[j].body);
+            }
+          }
+        }
+        for (let i = 0; i < activePolice.length; i++) {
+          for (let j = 0; j < this.races.opponents.length; j++) {
+            this.physics.resolveVehiclePair(activePolice[i], this.races.opponents[j].body);
+          }
+        }
       }
 
       // Region discovery
@@ -704,10 +1054,10 @@ export class ProjectApexGame {
         useApexStore.getState().showToast(`Discovered ${REGION_INFO[region].label} (+2,500 CR)`);
       }
 
-      // Tire smoke & wet spray particles
+      // Tire smoke, wet spray & drift friction sparks
       this.smokeTimer += dt;
       if (
-        this.smokeTimer > 0.045 &&
+        this.smokeTimer > 0.04 &&
         (this.playerBody.isDrifting || (weatherCfg.sprayAmount > 0.2 && this.playerBody.speedKmh > 55))
       ) {
         this.smokeTimer = 0;
@@ -719,15 +1069,57 @@ export class ProjectApexGame {
             wx,
             this.playerBody.y + 0.25,
             wz,
-            (Math.random() - 0.5) * 1.4,
-            0.8 + Math.random() * 0.9,
-            (Math.random() - 0.5) * 1.4,
+            (Math.random() - 0.5) * 1.8,
+            0.9 + Math.random() * 1.1,
+            (Math.random() - 0.5) * 1.8,
             isSpray
+          );
+          if (this.playerBody.isDrifting && this.playerBody.driftAngleDeg > 20 && Math.random() < 0.55) {
+            this.particles.spawnSpark(
+              wx,
+              this.playerBody.y + 0.14,
+              wz,
+              -Math.sin(this.playerBody.yaw) * 4 + (Math.random() - 0.5) * 3,
+              1.6 + Math.random() * 2.2,
+              -Math.cos(this.playerBody.yaw) * 4 + (Math.random() - 0.5) * 3,
+              1.0,
+              0.68,
+              0.18,
+              0.24 + Math.random() * 0.15
+            );
+          }
+        }
+      }
+
+      // Nitro exhaust ember trail
+      this.emberTimer += dt;
+      if (this.playerBody.nitroActive && this.emberTimer > 0.028) {
+        this.emberTimer = 0;
+        const backX = -Math.sin(this.playerBody.yaw);
+        const backZ = -Math.cos(this.playerBody.yaw);
+        const rightX = Math.cos(this.playerBody.yaw);
+        const rightZ = -Math.sin(this.playerBody.yaw);
+        for (const side of [-0.52, 0.52]) {
+          const ex = this.playerBody.x + backX * 2.25 + rightX * side;
+          const ez = this.playerBody.z + backZ * 2.25 + rightZ * side;
+          const isCyan = Math.random() > 0.35;
+          this.particles.spawnSpark(
+            ex,
+            this.playerBody.y + 0.42,
+            ez,
+            backX * (10 + Math.random() * 6) + (Math.random() - 0.5) * 1.4,
+            0.3 + Math.random() * 1.0,
+            backZ * (10 + Math.random() * 6) + (Math.random() - 0.5) * 1.4,
+            isCyan ? 0.25 : 1.0,
+            isCyan ? 0.85 : 0.65,
+            isCyan ? 1.0 : 0.2,
+            0.2 + Math.random() * 0.12
           );
         }
       }
 
       // Audio synthesis update
+      const roadQ = this.world.roads.queryClosestRoad(this.playerBody.x, this.playerBody.z);
       this.audio.update(
         this.playerBody.rpm,
         this.playerBody.spec.maxRpm,
@@ -735,8 +1127,21 @@ export class ProjectApexGame {
         this.playerBody.tireSlip,
         this.playerBody.speedKmh,
         weatherCfg.rainIntensity,
-        true
+        true,
+        {
+          offRoad: roadQ.edgeDist > 2.6,
+          onDirt: roadQ.surface === 'dirt',
+          insideCabin: this.cameraMgr.isInteriorMode(),
+          nitroActive: this.playerBody.nitroActive,
+        }
       );
+    } else if ((this.currentScreen === 'garage' || this.currentScreen === 'collection') && this.garageRevBoost > 0.02) {
+      const showcaseSpec = getVehicleSpec(this.garageShowcaseId);
+      const revRpm = showcaseSpec.idleRpm + this.garageRevBoost * (showcaseSpec.maxRpm - showcaseSpec.idleRpm) * 0.88;
+      this.audio.update(revRpm, showcaseSpec.maxRpm, this.garageRevBoost, 0, 0, 0, true, {
+        garageMode: true,
+        insideCabin: this.cameraMgr.garagePreset === 'interior',
+      });
     } else {
       // Keep audio muted outside active driving
       this.audio.update(900, 8000, 0, 0, 0, weatherCfg.rainIntensity, false);
@@ -759,6 +1164,7 @@ export class ProjectApexGame {
     const iz = lerp(b.prev.z, b.z, alpha);
     const iyaw = lerpAngle(b.prev.yaw, b.yaw, alpha);
 
+    this.playerMesh.setInteriorCameraActive(!inGarageView && this.cameraMgr.isInteriorMode());
     this.playerMesh.root.position.set(ix, iy, iz);
     this.playerMesh.root.rotation.set(b.groundPitchRad, iyaw, b.groundRollRad, 'YXZ');
     this.playerMesh.updateVisuals(
@@ -769,15 +1175,57 @@ export class ProjectApexGame {
       timeCfg.nightFactor,
       b.pitchRad,
       b.rollRad,
-      b.suspCompressions
+      b.suspCompressions,
+      false,
+      b.rpm,
+      b.spec.maxRpm,
+      b.speedKmh,
+      b.gear,
+      b.nitroActive
     );
 
     // Update world streaming & atmosphere
     this._followPos.set(ix, iy, iz);
+    this._interpPose.x = ix;
+    this._interpPose.y = iy;
+    this._interpPose.z = iz;
+    this._interpPose.yaw = iyaw;
     if (inGarageView) {
+      if (this.garageRevBoost > 0) {
+        this.garageRevBoost = Math.max(0, this.garageRevBoost - frameDt * 0.85);
+      }
+      const showcaseSpec = getVehicleSpec(this.garageShowcaseId);
+      const revRpm = showcaseSpec.idleRpm + this.garageRevBoost * (showcaseSpec.maxRpm - showcaseSpec.idleRpm) * 0.88;
       this.lighting.updateAtmosphere(timeCfg, weatherCfg, this.apexRenderer.renderer, GARAGE_STAGE_POS);
-      this.cameraMgr.updateShowcase(GARAGE_STAGE_POS, frameDt, this.currentScreen === 'collection', 7.0);
-      this.garageMesh?.updateVisuals(frameDt, 0.22, 0, false, 0.45, 0, 0, [0, 0, 0, 0]);
+      const isIntPreset = this.cameraMgr.garagePreset === 'interior';
+      this.garageMesh?.setInteriorCameraActive(isIntPreset);
+      const garageRideHeight = this.garageMesh?.getCustomization().rideHeight || 0;
+      this.cameraMgr.updateShowcase(
+        GARAGE_STAGE_POS,
+        frameDt,
+        !isIntPreset && (this.currentScreen === 'collection' || (this.garageSpin && this.cameraMgr.garagePreset === 'overview')),
+        7.0,
+        this.garageMesh?.interior ?? null,
+        isIntPreset,
+        this.garageMesh?.root.rotation.y || 0,
+        garageRideHeight
+      );
+      this.garageMesh?.updateVisuals(
+        frameDt,
+        this.garageRevBoost > 0.1 ? 0 : 0.22,
+        0,
+        this.garageBrakesOn,
+        this.garageLightsOn ? 0.95 : 0.08,
+        0,
+        0,
+        [0, 0, 0, 0],
+        false,
+        revRpm,
+        showcaseSpec.maxRpm,
+        0,
+        this.garageRevBoost > 0.1 ? 1 : 0,
+        this.garageRevBoost > 0.35
+      );
     } else {
       this.world.updateStreaming(ix, iz);
       const { sunDirection } = this.lighting.updateAtmosphere(
@@ -786,23 +1234,52 @@ export class ProjectApexGame {
         this.apexRenderer.renderer,
         this._followPos
       );
-      this.sky.update(this._followPos, timeCfg, weatherCfg, sunDirection, this.scene);
+      this.sky.update(this._followPos, timeCfg, weatherCfg, sunDirection, this.scene, frameDt);
       this.world.updateVisuals(frameDt, timeCfg.nightFactor, weatherCfg.roadWetness);
       this.particles.update(frameDt, this._followPos, weatherCfg.rainIntensity);
 
       if (this.currentScreen === 'menu' || this.currentScreen === 'races' || this.currentScreen === 'credits') {
         this.cameraMgr.updateShowcase(this._followPos, frameDt, true, 8.2);
       } else {
-        this.cameraMgr.updateDriving(this.playerBody, this.collisions, frameDt);
+        const rideHeight = this.playerMesh.getCustomization().rideHeight || 0;
+        this.cameraMgr.updateDriving(
+          this.playerBody,
+          this.collisions,
+          this.playerMesh.interior,
+          frameDt,
+          rideHeight,
+          (gx, gz) => this.world.terrain.getHeightAt(gx, gz),
+          this._interpPose
+        );
+        // Final safety net: if chase camera ever gets separated from the rendered car, snap immediately!
+        if (
+          (this.cameraMgr.mode === 'chase' || this.cameraMgr.mode === 'closeChase') &&
+          this.cameraMgr.camera.position.distanceTo(this._followPos) > 16
+        ) {
+          this.cameraMgr.snapToVehicle(this.playerBody, this._interpPose);
+        }
       }
     }
 
     this.apexRenderer.render(this.scene, this.cameraMgr.camera);
-    this.perf.tickFrame(frameDt, this.apexRenderer.getDrawCalls());
+    this.perf.tickFrame(frameDt, this.apexRenderer.getRenderInfo());
 
-    // Push throttled HUD snapshot to React
+    // Automatic runtime quality tuning during active driving (only when enabled)
+    if (this.currentScreen === 'playing' && this.profile.settings.autoQuality !== false) {
+      const nextQuality = this.adaptiveGov.tick(frameDt, this.profile.settings.quality, true);
+      if (nextQuality && nextQuality !== this.profile.settings.quality) {
+        const label = nextQuality === 'high' ? 'High' : nextQuality === 'medium' ? 'Medium' : 'Low';
+        const merged: GameSettings = { ...this.profile.settings, quality: nextQuality };
+        this.profile = { ...this.profile, settings: merged };
+        this.applyAllSettings(merged);
+        useApexStore.getState().updateSettingsLocal(merged);
+        useApexStore.getState().showToast(`Auto-tuned quality to ${label} for smoother play`);
+      }
+    }
+
+    // Push throttled HUD snapshot to React (~12Hz prevents React re-render lag during fast driving)
     this.hudTimer += frameDt;
-    if (this.hudTimer >= 0.06) {
+    if (this.hudTimer >= 0.085) {
       this.hudTimer = 0;
       const region = this.world.roads.getRegionAt(b.x, b.z);
       const minimapEntities: MinimapEntity[] = [];
@@ -835,6 +1312,8 @@ export class ProjectApexGame {
         throttle: b.throttleApplied,
         brake: b.brakeApplied,
         handbrake: b.tireSlip > 0.7,
+        nitro: b.nitro,
+        nitroActive: b.nitroActive,
         driftAngleDeg: b.driftAngleDeg,
         region,
         regionLabel: REGION_INFO[region].label,
@@ -855,9 +1334,16 @@ export class ProjectApexGame {
         playerYaw: b.yaw,
         minimapEntities,
         fps: this.perf.fps,
+        frameTimeMs: Math.round(this.perf.frameTimeMs * 10) / 10,
         drawCalls: this.perf.drawCalls,
+        triangles: this.perf.triangles,
+        geometries: this.perf.geometries,
+        textures: this.perf.textures,
+        jsHeapMb: this.perf.jsHeapMb,
         physicsMs: this.perf.physicsTimeMs,
         audioUnlocked: this.audio.unlocked,
+        takedownLabel: this.takedownBannerTimer > 0 ? this.takedownLabel : null,
+        takedownCount: this.takedownCount,
       });
     }
   };
@@ -874,6 +1360,7 @@ export class ProjectApexGame {
     this.disposed = true;
     this.loop.stop();
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleGlobalKey);
     this.input.dispose();
     this.traffic.dispose();
     this.police.dispose();

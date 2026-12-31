@@ -115,6 +115,15 @@ export class ApexRenderer {
     return this.renderer.info.render.calls;
   }
 
+  public getRenderInfo(): { drawCalls: number; triangles: number; geometries: number; textures: number } {
+    return {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+    };
+  }
+
   public dispose(): void {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleRestored);

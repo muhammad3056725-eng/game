@@ -136,13 +136,19 @@ export class RaceManager {
     nightFactor: number,
     weatherGripMul: number,
     previousBestTimeMs?: number
-  ): { finishedSummary: RaceResultSummary | null; checkpointPassed: boolean; maxImpact: number } {
+  ): {
+    finishedSummary: RaceResultSummary | null;
+    checkpointPassed: boolean;
+    maxImpact: number;
+    hitBody: VehiclePhysicsBody | null;
+  } {
     if (!this.active || !this.currentEvent) {
-      return { finishedSummary: null, checkpointPassed: false, maxImpact: 0 };
+      return { finishedSummary: null, checkpointPassed: false, maxImpact: 0, hitBody: null };
     }
 
     const event = this.currentEvent;
     let maxImpact = 0;
+    let hitBody: VehiclePhysicsBody | null = null;
     let checkpointPassed = false;
 
     if (this.countdownTimer > -0.6) {
@@ -175,9 +181,12 @@ export class RaceManager {
           dt,
           op.laneOffset
         );
-        physics.stepVehicle(op.body, dt, aiInput, 'arcade', weatherGripMul, false);
+        physics.stepVehicle(op.body, dt, aiInput, 'arcade', weatherGripMul, false, op.ai.finished);
         const impact = physics.resolveVehiclePair(playerBody, op.body);
-        if (impact > maxImpact) maxImpact = impact;
+        if (impact > maxImpact) {
+          maxImpact = impact;
+          hitBody = op.body;
+        }
       }
 
       op.mesh.root.position.set(op.body.x, op.body.y, op.body.z);
@@ -186,12 +195,21 @@ export class RaceManager {
         dt,
         op.body.steerAngle,
         op.body.wheelSpinRad,
-        op.body.brakeApplied > 0.25,
+        op.ai.finished || op.body.brakeApplied > 0.25,
         nightFactor,
         op.body.pitchRad,
         op.body.rollRad,
         op.body.suspCompressions
       );
+    }
+
+    // Resolve opponent-vs-opponent collisions so AI cars never ghost through each other
+    if (isRacing && this.opponents.length > 1) {
+      for (let i = 0; i < this.opponents.length; i++) {
+        for (let j = i + 1; j < this.opponents.length; j++) {
+          physics.resolveVehiclePair(this.opponents[i].body, this.opponents[j].body);
+        }
+      }
     }
 
     // Wrong way detection & checkpoint check
@@ -220,11 +238,54 @@ export class RaceManager {
           previousBestTimeMs
         );
         this.abortRace();
-        return { finishedSummary: summary, checkpointPassed: true, maxImpact };
+        return { finishedSummary: summary, checkpointPassed: true, maxImpact, hitBody };
       }
     }
 
-    return { finishedSummary: null, checkpointPassed, maxImpact };
+    return { finishedSummary: null, checkpointPassed, maxImpact, hitBody };
+  }
+
+  private computeRemainingDistanceMeters(
+    bodyX: number,
+    bodyZ: number,
+    currentWp: number,
+    currentLap: number
+  ): number {
+    if (!this.currentEvent) return 0;
+    const wps = this.currentEvent.waypoints;
+    if (wps.length === 0) return 0;
+    const isLoop =
+      this.currentEvent.type === 'circuit' ||
+      this.currentEvent.type === 'drift' ||
+      this.currentEvent.type === 'timeTrial';
+
+    const idx = Math.max(0, Math.min(wps.length - 1, currentWp % wps.length));
+    let dist = Math.hypot(wps[idx].x - bodyX, wps[idx].z - bodyZ);
+
+    if (isLoop) {
+      for (let i = idx; i < wps.length; i++) {
+        const a = wps[i];
+        const b = wps[(i + 1) % wps.length];
+        dist += Math.hypot(b.x - a.x, b.z - a.z);
+      }
+      const remainingFullLaps = Math.max(0, this.currentEvent.laps - currentLap);
+      if (remainingFullLaps > 0) {
+        let lapLen = 0;
+        for (let i = 0; i < wps.length; i++) {
+          const a = wps[i];
+          const b = wps[(i + 1) % wps.length];
+          lapLen += Math.hypot(b.x - a.x, b.z - a.z);
+        }
+        dist += lapLen * remainingFullLaps;
+      }
+    } else {
+      for (let i = idx; i < wps.length - 1; i++) {
+        const a = wps[i];
+        const b = wps[i + 1];
+        dist += Math.hypot(b.x - a.x, b.z - a.z);
+      }
+    }
+    return dist;
   }
 
   private computeStandings(
@@ -236,25 +297,36 @@ export class RaceManager {
     const wps = this.currentEvent.waypoints;
     const wp = this.checkpoints.getCurrentTarget();
     const playerDist = wp ? Math.hypot(wp.x - playerBody.x, wp.z - playerBody.z) : 0;
-    const playerScore = playerFinished
-      ? 1000000 - this.elapsedMs * 0.001
-      : this.checkpoints.currentLap * 10000 + this.checkpoints.currentIndex * 500 - playerDist;
 
-    const entries: Array<RaceResultEntry & { score: number }> = [
+    // Separate ranking metric (finished racers always rank above unfinished, sorted by finish time)
+    const entries: Array<RaceResultEntry & { finished: boolean; progressScore: number }> = [
       {
         name: 'You',
         vehicleName: playerVehicleName,
         timeMs: this.elapsedMs,
         position: 1,
         isPlayer: true,
-        score: playerScore,
+        finished: playerFinished,
+        progressScore: this.checkpoints.currentLap * 100000 + this.checkpoints.currentIndex * 1000 - playerDist,
       },
     ];
 
     for (const op of this.opponents) {
-      const estTime = op.ai.finished
-        ? op.ai.finishTimeMs
-        : this.elapsedMs + Math.max(800, (playerScore - op.ai.getProgressScore(op.body, wps)) * 12);
+      let estTime = op.ai.finishTimeMs;
+      if (!op.ai.finished) {
+        const remMeters = this.computeRemainingDistanceMeters(
+          op.body.x,
+          op.body.z,
+          op.ai.waypointIndex,
+          op.ai.lap
+        );
+        const avgRaceSpeedMps = Math.max(26, Math.min(58, (Math.abs(op.body.forwardSpeed) + 38) * 0.5));
+        const etaMs = (remMeters / avgRaceSpeedMps) * 1000;
+        // Clamp ETA to a sane realistic window so results never show absurd multi-hour times
+        estTime = this.elapsedMs + Math.max(600, Math.min(180000, etaMs));
+      }
+      const opWp = wps[op.ai.waypointIndex % Math.max(1, wps.length)];
+      const opDist = opWp ? Math.hypot(opWp.x - op.body.x, opWp.z - op.body.z) : 0;
       entries.push({
         name: op.ai.name,
         vehicleName: op.vehicleName,
@@ -262,11 +334,17 @@ export class RaceManager {
         position: 1,
         isPlayer: false,
         personality: op.ai.personality,
-        score: op.ai.getProgressScore(op.body, wps),
+        finished: op.ai.finished,
+        progressScore: op.ai.lap * 100000 + op.ai.waypointIndex * 1000 - opDist,
       });
     }
 
-    entries.sort((a, b) => b.score - a.score);
+    entries.sort((a, b) => {
+      if (a.finished && b.finished) return a.timeMs - b.timeMs;
+      if (a.finished !== b.finished) return a.finished ? -1 : 1;
+      return b.progressScore - a.progressScore;
+    });
+
     return entries.map((e, i) => ({
       name: e.name,
       vehicleName: e.vehicleName,

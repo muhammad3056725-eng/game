@@ -1,22 +1,51 @@
 import * as THREE from 'three';
-import { damp, dampAngle } from '../utils/MathUtils';
+import { clamp, damp, dampAngle } from '../utils/MathUtils';
 import { CollisionSystem } from '../physics/CollisionSystem';
 import { VehiclePhysicsBody } from '../physics/VehiclePhysics';
+
+export interface ChasePose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
 
 export class ChaseCamera {
   private currentPos = new THREE.Vector3(0, 4, -10);
   private currentLook = new THREE.Vector3(0, 1.5, 4);
   private currentYaw = 0;
   private initialized = false;
+  private readonly _toCam = new THREE.Vector3();
 
-  public reset(body: VehiclePhysicsBody): void {
-    this.currentYaw = body.yaw;
+  private isValidVec(v: THREE.Vector3): boolean {
+    return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+  }
+
+  public reset(body: VehiclePhysicsBody, pose?: ChasePose): void {
+    const px = pose ? pose.x : body.x;
+    const py = pose ? pose.y : body.y;
+    const pz = pose ? pose.z : body.z;
+    const yaw = pose ? pose.yaw : body.yaw;
+
+    const safeX = Number.isFinite(px) ? px : 0;
+    const safeY = Number.isFinite(py) ? py : 0;
+    const safeZ = Number.isFinite(pz) ? pz : 0;
+    const safeYaw = Number.isFinite(yaw) ? yaw : 0;
+
+    const carH = Math.max(1.2, body.spec.height || 1.4);
+    const baseDist = Math.max(6.8, (body.spec.length || 4.6) * 1.55);
+
+    this.currentYaw = safeYaw;
     this.currentPos.set(
-      body.x - Math.sin(body.yaw) * 8.2,
-      body.y + 3.4,
-      body.z - Math.cos(body.yaw) * 8.2
+      safeX - Math.sin(safeYaw) * baseDist,
+      safeY + carH * 1.45 + 0.9,
+      safeZ - Math.cos(safeYaw) * baseDist
     );
-    this.currentLook.set(body.x, body.y + 1.2, body.z);
+    this.currentLook.set(
+      safeX + Math.sin(safeYaw) * 1.8,
+      safeY + carH * 0.62,
+      safeZ + Math.cos(safeYaw) * 1.8
+    );
     this.initialized = true;
   }
 
@@ -25,55 +54,156 @@ export class ChaseCamera {
     body: VehiclePhysicsBody,
     collisions: CollisionSystem,
     dt: number,
-    isClose: boolean
+    isClose: boolean,
+    groundHeightAt?: (x: number, z: number) => number,
+    pose?: ChasePose
   ): void {
-    if (!this.initialized) this.reset(body);
+    const px = pose ? pose.x : body.x;
+    const py = pose ? pose.y : body.y;
+    const pz = pose ? pose.z : body.z;
+    const yaw = pose ? pose.yaw : body.yaw;
 
-    const speedRatio = Math.min(1, body.speedKmh / 260);
-    const baseDist = isClose ? 5.8 : 7.8;
-    const dist = baseDist + speedRatio * (isClose ? 1.1 : 1.9);
-    const height = (isClose ? 2.15 : 2.95) + speedRatio * 0.35;
+    if (
+      !this.initialized ||
+      !Number.isFinite(px) ||
+      !Number.isFinite(py) ||
+      !Number.isFinite(pz) ||
+      !Number.isFinite(yaw) ||
+      !this.isValidVec(this.currentPos) ||
+      !this.isValidVec(this.currentLook) ||
+      !Number.isFinite(this.currentYaw)
+    ) {
+      this.reset(body, pose);
+      camera.position.copy(this.currentPos);
+      camera.lookAt(this.currentLook);
+      camera.updateMatrixWorld(true);
+      return;
+    }
 
-    // Follow yaw smoothly (lag slightly during drifts for dramatic cinematic feel)
-    const yawLambda = body.isDrifting ? 3.4 : 6.2;
-    this.currentYaw = dampAngle(this.currentYaw, body.yaw, yawLambda, dt);
+    // Clamp dt safely so huge hitches never break damping math, yet stay responsive at 5-15 FPS
+    const safeDt = clamp(dt, 0.001, 0.16);
+    const lowFpsBoost = safeDt > 0.045 ? 1.55 : 1.0;
 
-    let targetX = body.x - Math.sin(this.currentYaw) * dist;
-    let targetZ = body.z - Math.cos(this.currentYaw) * dist;
-    const targetY = body.y + height;
+    const speedRatio = clamp(body.speedKmh / 260, 0, 1);
+    const carLen = Math.max(3.6, body.spec.length || 4.6);
+    const carH = Math.max(1.2, body.spec.height || 1.4);
 
-    // Anti-clipping against buildings along ray from car to camera
-    const steps = 4;
-    for (let s = steps; s >= 1; s--) {
+    const baseDist = isClose ? Math.max(5.2, carLen * 1.18) : Math.max(6.8, carLen * 1.55);
+    const dist = baseDist + speedRatio * (isClose ? 0.85 : 1.45);
+    const height = (isClose ? carH * 1.18 + 0.55 : carH * 1.45 + 0.9) + speedRatio * 0.25;
+
+    // Follow yaw tightly (slightly looser during drifts, faster at low FPS so car stays centered)
+    const yawLambda = (body.isDrifting ? 5.2 : 9.5) * lowFpsBoost;
+    this.currentYaw = dampAngle(this.currentYaw, yaw, yawLambda, safeDt);
+
+    // If vehicle yaw snapped (teleport/reset/sharp spin at low FPS), hard-recenter behind car
+    const yawDiff = Math.abs(Math.atan2(Math.sin(yaw - this.currentYaw), Math.cos(yaw - this.currentYaw)));
+    if (yawDiff > 1.85) {
+      this.currentYaw = yaw;
+    }
+
+    let desiredX = px - Math.sin(this.currentYaw) * dist;
+    let desiredZ = pz - Math.cos(this.currentYaw) * dist;
+    let desiredY = py + height;
+
+    // Single-pass outward ray check (avoid walls between car and camera without collapsing inside the car)
+    let bestFrac = 1.0;
+    const steps = 6;
+    for (let s = 1; s <= steps; s++) {
       const f = s / steps;
-      const testX = body.x + (targetX - body.x) * f;
-      const testZ = body.z + (targetZ - body.z) * f;
-      if (collisions.isPointBlocked(testX, testZ, 1.4)) {
-        targetX = body.x + (targetX - body.x) * Math.max(0.32, (s - 1) / steps);
-        targetZ = body.z + (targetZ - body.z) * Math.max(0.32, (s - 1) / steps);
+      const testX = px + (desiredX - px) * f;
+      const testZ = pz + (desiredZ - pz) * f;
+      if (collisions.isPointBlocked(testX, testZ, 0.95)) {
+        bestFrac = Math.max(0.55, (s - 1) / steps);
+        // Lift camera slightly when pulling forward near a wall so the car stays fully framed
+        desiredY += 0.95 * (1 - bestFrac);
+        break;
       }
     }
 
-    this.currentPos.x = damp(this.currentPos.x, targetX, 9.5, dt);
-    this.currentPos.y = damp(this.currentPos.y, targetY, 7.5, dt);
-    this.currentPos.z = damp(this.currentPos.z, targetZ, 9.5, dt);
+    const targetX = px + (desiredX - px) * bestFrac;
+    const targetZ = pz + (desiredZ - pz) * bestFrac;
+    let targetY = desiredY;
 
-    // Subtle acceleration look-ahead
-    const lookAhead = 4.2 + speedRatio * 6.5;
-    const lx = body.x + Math.sin(body.yaw) * lookAhead;
-    const lz = body.z + Math.cos(body.yaw) * lookAhead;
-    const ly = body.y + 1.15;
+    // Never clip below hills/crests between camera and car
+    if (groundHeightAt) {
+      const camGround = groundHeightAt(targetX, targetZ);
+      const midGround = groundHeightAt((targetX + px) * 0.5, (targetZ + pz) * 0.5);
+      const minClearY = Math.max(camGround + 1.35, midGround + 1.55);
+      if (targetY < minClearY) {
+        targetY = minClearY;
+      }
+    }
 
-    this.currentLook.x = damp(this.currentLook.x, lx, 12, dt);
-    this.currentLook.y = damp(this.currentLook.y, ly, 10, dt);
-    this.currentLook.z = damp(this.currentLook.z, lz, 12, dt);
+    const posLambda = 13.5 * lowFpsBoost;
+    this.currentPos.x = damp(this.currentPos.x, targetX, posLambda, safeDt);
+    this.currentPos.y = damp(this.currentPos.y, targetY, 10.5 * lowFpsBoost, safeDt);
+    this.currentPos.z = damp(this.currentPos.z, targetZ, posLambda, safeDt);
 
-    camera.position.copy(this.currentPos);
+    // HARD TETHER: Guarantee camera can NEVER stay stuck at spawn, drift out of range, or dive inside car
+    this._toCam.set(this.currentPos.x - px, 0, this.currentPos.z - pz);
+    const horizDist = this._toCam.length();
+    const maxAllowedDist = dist * bestFrac + 2.4;
+    const minAllowedDist = Math.max(3.4, carLen * 0.78);
+
+    if (horizDist > maxAllowedDist * 1.85 || horizDist < 0.05) {
+      // Instant snap if massively desynced (e.g. teleport, spawn hitch, extreme low FPS)
+      this.currentPos.set(targetX, targetY, targetZ);
+      this.currentYaw = yaw;
+    } else if (horizDist > maxAllowedDist) {
+      this._toCam.multiplyScalar(maxAllowedDist / horizDist);
+      this.currentPos.x = px + this._toCam.x;
+      this.currentPos.z = pz + this._toCam.z;
+    } else if (horizDist < minAllowedDist) {
+      this._toCam.multiplyScalar(minAllowedDist / horizDist);
+      this.currentPos.x = px + this._toCam.x;
+      this.currentPos.z = pz + this._toCam.z;
+    }
+
+    // Second-pass terrain floor check on actual clamped position
+    if (groundHeightAt) {
+      const actualGround = groundHeightAt(this.currentPos.x, this.currentPos.z);
+      if (this.currentPos.y < actualGround + 1.2) {
+        this.currentPos.y = actualGround + 1.2;
+      }
+    }
+
+    // Subtle high-speed / nitro micro-vibration (disabled at very low FPS to keep car crisp)
+    const shakeAmt =
+      safeDt < 0.05
+        ? Math.max(0, speedRatio - 0.55) * 0.022 + (body.nitroActive ? 0.032 : 0)
+        : 0;
+    const t = performance.now() * 0.042;
+    const shakeX = shakeAmt > 0 ? Math.sin(t) * shakeAmt : 0;
+    const shakeY = shakeAmt > 0 ? Math.cos(t * 1.37) * shakeAmt * 0.65 : 0;
+
+    // Look directly at the car center + mild forward lead so the car is ALWAYS framed clearly
+    const lookLead = body.forwardSpeed < -1.5 ? 0.5 : clamp(1.2 + speedRatio * 2.2, 1.0, 3.6);
+    const lx = px + Math.sin(yaw) * lookLead;
+    const lz = pz + Math.cos(yaw) * lookLead;
+    const ly = py + carH * 0.62;
+
+    this.currentLook.x = damp(this.currentLook.x, lx, 16 * lowFpsBoost, safeDt);
+    this.currentLook.y = damp(this.currentLook.y, ly, 12 * lowFpsBoost, safeDt);
+    this.currentLook.z = damp(this.currentLook.z, lz, 16 * lowFpsBoost, safeDt);
+
+    // Keep look target tightly anchored near the car even after extreme FPS spikes
+    const lookDrift = Math.hypot(this.currentLook.x - lx, this.currentLook.z - lz);
+    if (lookDrift > 4.5) {
+      this.currentLook.set(lx, ly, lz);
+    }
+
+    camera.position.set(this.currentPos.x + shakeX, this.currentPos.y + shakeY, this.currentPos.z);
     camera.lookAt(this.currentLook);
 
-    // Subtle dynamic FOV widening with speed
-    const targetFov = (isClose ? 62 : 60) + speedRatio * 18;
-    camera.fov = damp(camera.fov, targetFov, 5.0, dt);
-    camera.updateProjectionMatrix();
+    // Dynamic FOV widening with speed + thrilling nitro punch
+    const nitroFov = body.nitroActive ? 9 : 0;
+    const targetFov = (isClose ? 62 : 60) + speedRatio * 14 + nitroFov;
+    const currentFov = Number.isFinite(camera.fov) ? camera.fov : 60;
+    const nextFov = damp(currentFov, targetFov, body.nitroActive ? 8 : 6, safeDt);
+    if (Math.abs(nextFov - camera.fov) > 0.05) {
+      camera.fov = nextFov;
+      camera.updateProjectionMatrix();
+    }
   }
 }

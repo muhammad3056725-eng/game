@@ -35,19 +35,19 @@ export function MobileControls({ game }: MobileControlsProps) {
   });
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-16 sm:bottom-20 z-20 flex items-end justify-between px-4 select-none">
+    <div className="pointer-events-none fixed inset-x-0 bottom-2 sm:bottom-4 z-20 flex items-end justify-between px-2.5 sm:px-4 select-none">
       {/* Left: Steering */}
-      <div className="pointer-events-auto flex gap-2">
+      <div className="pointer-events-auto flex gap-1.5 sm:gap-2">
         <button
           {...bind((a) => (game.input.touch.left = a))}
-          className="w-16 h-16 bg-[#0a0d12]/78 border border-white/25 text-white text-lg font-bold active:bg-amber-500 active:text-neutral-950"
+          className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 touch-none bg-[#0a0d12]/78 border border-white/25 text-white text-base sm:text-lg font-bold active:bg-amber-500 active:text-neutral-950"
           aria-label="Steer Left"
         >
           ◀
         </button>
         <button
           {...bind((a) => (game.input.touch.right = a))}
-          className="w-16 h-16 bg-[#0a0d12]/78 border border-white/25 text-white text-lg font-bold active:bg-amber-500 active:text-neutral-950"
+          className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 touch-none bg-[#0a0d12]/78 border border-white/25 text-white text-base sm:text-lg font-bold active:bg-amber-500 active:text-neutral-950"
           aria-label="Steer Right"
         >
           ▶
@@ -55,38 +55,45 @@ export function MobileControls({ game }: MobileControlsProps) {
       </div>
 
       {/* Right: Brake / Handbrake / Throttle / Optional Shift */}
-      <div className="pointer-events-auto flex items-end gap-2">
+      <div className="pointer-events-auto flex items-end gap-1.5 sm:gap-2">
         {manual && (
-          <div className="flex flex-col gap-1.5 mr-1">
+          <div className="flex flex-col gap-1 mr-0.5">
             <button
               onPointerDown={() => (game.input.touch.shiftUpQueued = true)}
-              className="w-11 h-10 bg-[#0a0d12]/78 border border-white/25 text-xs font-mono text-white"
+              className="w-10 h-9 touch-none bg-[#0a0d12]/78 border border-white/25 text-[11px] font-mono text-white"
             >
               +G
             </button>
             <button
               onPointerDown={() => (game.input.touch.shiftDownQueued = true)}
-              className="w-11 h-10 bg-[#0a0d12]/78 border border-white/25 text-xs font-mono text-white"
+              className="w-10 h-9 touch-none bg-[#0a0d12]/78 border border-white/25 text-[11px] font-mono text-white"
             >
               -G
             </button>
           </div>
         )}
         <button
+          {...bind((a) => (game.input.touch.nitro = a))}
+          className="w-11 h-11 sm:w-13 sm:h-13 md:w-14 md:h-14 touch-none bg-cyan-500/80 border border-cyan-200 text-neutral-950 text-[11px] sm:text-xs font-extrabold tracking-wide active:bg-amber-400"
+          aria-label="Nitro Boost"
+        >
+          NOS
+        </button>
+        <button
           {...bind((a) => (game.input.touch.handbrake = a))}
-          className="w-14 h-14 bg-[#0a0d12]/78 border border-amber-400/50 text-amber-300 text-xs font-semibold active:bg-amber-500 active:text-neutral-950"
+          className="w-11 h-11 sm:w-13 sm:h-13 md:w-14 md:h-14 touch-none bg-[#0a0d12]/78 border border-amber-400/50 text-amber-300 text-[11px] sm:text-xs font-semibold active:bg-amber-500 active:text-neutral-950"
         >
           HB
         </button>
         <button
           {...bind((a) => (game.input.touch.brake = a))}
-          className="w-16 h-16 bg-[#0a0d12]/78 border border-red-400/60 text-red-300 text-xs font-semibold active:bg-red-500 active:text-white"
+          className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 touch-none bg-[#0a0d12]/78 border border-red-400/60 text-red-300 text-[11px] sm:text-xs font-semibold active:bg-red-500 active:text-white"
         >
           BRK
         </button>
         <button
           {...bind((a) => (game.input.touch.throttle = a))}
-          className="w-16 h-20 bg-amber-500/85 border border-amber-300 text-neutral-950 text-xs font-bold active:bg-amber-400"
+          className="w-13 h-16 sm:w-14 sm:h-18 md:w-16 md:h-20 touch-none bg-amber-500/85 border border-amber-300 text-neutral-950 text-[11px] sm:text-xs font-bold active:bg-amber-400"
         >
           GAS
         </button>

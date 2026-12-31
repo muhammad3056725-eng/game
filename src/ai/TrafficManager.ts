@@ -68,17 +68,33 @@ export class TrafficManager {
     physics: PhysicsWorld,
     nightFactor: number,
     visible: boolean
-  ): number {
+  ): { maxImpact: number; hitVehicle: TrafficVehicle | null } {
     let maxImpact = 0;
+    let hitVehicle: TrafficVehicle | null = null;
     for (let i = 0; i < this.vehicles.length; i++) {
       const tv = this.vehicles[i];
-      tv.mesh.root.visible = visible;
-      if (!visible) continue;
+      if (!visible) {
+        tv.mesh.root.visible = false;
+        continue;
+      }
       tv.update(dt, this.roads, this.terrain, playerBody, this.vehicles, nightFactor);
+      const dx = tv.body.x - playerBody.x;
+      const dz = tv.body.z - playerBody.z;
+      tv.mesh.root.visible = dx * dx + dz * dz < 250 * 250;
       const impact = physics.resolveVehiclePair(playerBody, tv.body);
-      if (impact > maxImpact) maxImpact = impact;
+      if (impact > maxImpact) {
+        maxImpact = impact;
+        hitVehicle = tv;
+      }
     }
-    return maxImpact;
+    if (visible && this.vehicles.length > 1) {
+      for (let i = 0; i < this.vehicles.length; i++) {
+        for (let j = i + 1; j < this.vehicles.length; j++) {
+          physics.resolveVehiclePair(this.vehicles[i].body, this.vehicles[j].body);
+        }
+      }
+    }
+    return { maxImpact, hitVehicle };
   }
 
   public dispose(): void {

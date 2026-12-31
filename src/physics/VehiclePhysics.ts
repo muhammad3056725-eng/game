@@ -45,6 +45,13 @@ export class VehiclePhysicsBody {
   public lastImpactLocalX = 0;
   public lastImpactLocalZ = 0;
   public tireSlip = 0;
+  public nitro = 1.0; // 0..1 reserve
+  public nitroActive = false;
+  public vy = 0;
+  public airborne = false;
+  public justLanded = false;
+  public boostPadCooldown = 0;
+  public takedownCooldown = 0;
 
   // Weight transfer & suspension corners
   public pitchRad = 0;
@@ -52,6 +59,7 @@ export class VehiclePhysicsBody {
   public groundPitchRad = 0;
   public groundRollRad = 0;
   public suspCompressions: [number, number, number, number] = [0, 0, 0, 0];
+  private suspVel: [number, number, number, number] = [0, 0, 0, 0];
 
   private lastForwardSpeed = 0;
   private lastLateralSpeed = 0;
@@ -80,15 +88,29 @@ export class VehiclePhysicsBody {
     this.rpm = this.spec.idleRpm;
     this.gear = 1;
     this.steerAngle = 0;
+    this.wheelSpinRad = 0;
     this.throttleApplied = 0;
     this.brakeApplied = 0;
     this.driftAngleDeg = 0;
     this.isDrifting = false;
+    this.shiftCooldown = 0;
+    this.justShifted = false;
     this.pitchRad = 0;
     this.rollRad = 0;
+    this.groundPitchRad = 0;
+    this.groundRollRad = 0;
+    this.suspCompressions = [0, 0, 0, 0];
+    this.suspVel = [0, 0, 0, 0];
     this.lastForwardSpeed = 0;
     this.lastLateralSpeed = 0;
     this.tireSlip = 0;
+    this.nitro = 1.0;
+    this.nitroActive = false;
+    this.vy = 0;
+    this.airborne = false;
+    this.justLanded = false;
+    this.boostPadCooldown = 0;
+    this.takedownCooldown = 0;
     this.prev = { x, y, z, yaw, pitch: 0, roll: 0 };
   }
 
@@ -114,7 +136,9 @@ export class VehiclePhysicsBody {
     manualTransmission: boolean,
     groundHeight: number,
     groundNormalX: number,
-    groundNormalZ: number
+    groundNormalZ: number,
+    wheelGroundHeights?: [number, number, number, number],
+    holdStill = false
   ): void {
     this.prev.x = this.x;
     this.prev.y = this.y;
@@ -124,8 +148,37 @@ export class VehiclePhysicsBody {
     this.prev.roll = this.rollRad + this.groundRollRad;
 
     this.justShifted = false;
+    this.justLanded = false;
     this.lastImpactIntensity = 0;
     if (this.shiftCooldown > 0) this.shiftCooldown -= dt;
+    if (this.boostPadCooldown > 0) this.boostPadCooldown -= dt;
+    if (this.takedownCooldown > 0) this.takedownCooldown -= dt;
+
+    if (holdStill) {
+      this.vx = 0;
+      this.vz = 0;
+      this.vy = 0;
+      this.angularVelY = 0;
+      this.forwardSpeed = 0;
+      this.lateralSpeed = 0;
+      this.speedKmh = 0;
+      this.gear = 1;
+      this.nitroActive = false;
+      this.airborne = false;
+      this.isDrifting = false;
+      this.driftAngleDeg = 0;
+      this.tireSlip = 0;
+      this.brakeApplied = clamp(input.brake, 0, 1);
+      this.throttleApplied = damp(this.throttleApplied, clamp(input.throttle, 0, 1), 10, dt);
+      const revTarget = this.spec.idleRpm + this.throttleApplied * (this.spec.maxRpm - this.spec.idleRpm) * 0.72;
+      this.rpm = damp(this.rpm, clamp(revTarget, this.spec.idleRpm, this.spec.maxRpm), 10, dt);
+      this.pitchRad = damp(this.pitchRad, 0, 10, dt);
+      this.rollRad = damp(this.rollRad, 0, 10, dt);
+      this.y = lerp(this.y, groundHeight, Math.min(1, dt * 20));
+      this.lastForwardSpeed = 0;
+      this.lastLateralSpeed = 0;
+      return;
+    }
 
     const assist = HANDLING_PRESETS[handlingMode];
     const spec = this.spec;
@@ -228,14 +281,17 @@ export class VehiclePhysicsBody {
     const torque = spec.peakTorqueNm * this.torqueCurve(rpmRatio);
 
     if (this.gear === -1) {
-      // Reverse driven by brake pedal in auto mode, or throttle in manual
-      const revInput = manualTransmission ? this.throttleApplied : Math.max(this.brakeApplied, this.throttleApplied);
-      if (this.forwardSpeed > -22) {
-        longForce = -((torque * gearRatio * spec.finalDrive * 0.48) / spec.wheelRadius) * revInput;
+      // In auto mode, pressing brake/reverse reverses; pressing throttle brakes cleanly out of reverse
+      if (manualTransmission) {
+        if (this.forwardSpeed > -22) {
+          longForce = -((torque * gearRatio * spec.finalDrive * 0.48) / spec.wheelRadius) * this.throttleApplied;
+        }
+      } else if (this.throttleApplied > 0.2 && this.forwardSpeed < -0.5) {
+        longForce = spec.brakeForce * this.throttleApplied * 1.1;
+      } else if (this.brakeApplied > 0.1 && this.forwardSpeed > -22) {
+        longForce = -((torque * gearRatio * spec.finalDrive * 0.48) / spec.wheelRadius) * this.brakeApplied;
       }
-      if (!manualTransmission && this.throttleApplied > 0.25 && this.forwardSpeed < -1) {
-        longForce += spec.brakeForce * this.throttleApplied;
-      }
+      this.nitroActive = false;
     } else if (this.gear >= 1) {
       // Forward drive torque
       const driveMul = this.shiftCooldown > 0.14 ? 0.35 : 1.0;
@@ -250,12 +306,25 @@ export class VehiclePhysicsBody {
         longForce += this.throttleApplied * spec.mass * (handlingMode === 'arcade' ? 3.2 : 1.6);
       }
 
+      // Nitro boost
+      const wantsNitro = Boolean(input.nitro) && this.nitro > 0.04 && this.throttleApplied > 0.1;
+      this.nitroActive = wantsNitro;
+      if (wantsNitro) {
+        longForce += spec.mass * 9.2;
+        this.nitro = Math.max(0, this.nitro - dt * 0.28);
+      } else {
+        const recharge = this.isDrifting ? 0.16 : 0.045;
+        this.nitro = Math.min(1, this.nitro + dt * recharge);
+      }
+
       // Braking
       if (this.brakeApplied > 0.01) {
         if (this.forwardSpeed > 0.4) {
           longForce -= spec.brakeForce * this.brakeApplied * (0.85 + 0.25 * assist.brakeAssist);
         }
       }
+    } else {
+      this.nitroActive = false;
     }
 
     // Handbrake drag
@@ -336,16 +405,40 @@ export class VehiclePhysicsBody {
       this.vz *= -0.35;
     }
 
-    // Track ground height & slope pitch/roll
-    this.y = lerp(this.y, groundHeight, Math.min(1, dt * 18));
+    // Track ground height with real gravity/airborne jump physics
+    if (this.y > groundHeight + 0.08 || this.vy > 0.05) {
+      this.airborne = true;
+      this.vy -= 18.5 * dt;
+      this.y += this.vy * dt;
+      if (this.y <= groundHeight) {
+        if (this.vy < -3.5) {
+          this.justLanded = true;
+        }
+        this.y = groundHeight;
+        this.vy = 0;
+        this.airborne = false;
+      }
+    } else {
+      this.y = lerp(this.y, groundHeight, Math.min(1, dt * 20));
+      this.vy = 0;
+      this.airborne = false;
+    }
+
     const localNormX = groundNormalX * nCos - groundNormalZ * nSin;
     const localNormZ = groundNormalX * nSin + groundNormalZ * nCos;
-    this.groundPitchRad = damp(this.groundPitchRad, clamp(localNormZ * 0.65, -0.35, 0.35), 10, dt);
-    this.groundRollRad = damp(this.groundRollRad, clamp(-localNormX * 0.65, -0.3, 0.3), 10, dt);
+    if (this.airborne) {
+      // Subtle nose pitch proportional to vertical air velocity
+      this.groundPitchRad = damp(this.groundPitchRad, clamp(-this.vy * 0.025, -0.26, 0.24), 6, dt);
+      this.groundRollRad = damp(this.groundRollRad, 0, 4, dt);
+    } else {
+      this.groundPitchRad = damp(this.groundPitchRad, clamp(localNormZ * 0.65, -0.35, 0.35), 10, dt);
+      this.groundRollRad = damp(this.groundRollRad, clamp(-localNormX * 0.65, -0.3, 0.3), 10, dt);
+    }
 
     // Dynamic body weight transfer (pitch under accel/brake, roll under cornering)
-    const fwdG = (nextFwd - this.lastForwardSpeed) / dt / 9.81;
-    const latG = ((nextLat - this.lastLateralSpeed) / dt + nextFwd * this.angularVelY) / 9.81;
+    const safeDt = Math.max(0.001, dt);
+    const fwdG = (nextFwd - this.lastForwardSpeed) / safeDt / 9.81;
+    const latG = ((nextLat - this.lastLateralSpeed) / safeDt + nextFwd * this.angularVelY) / 9.81;
     this.lastForwardSpeed = nextFwd;
     this.lastLateralSpeed = nextLat;
 
@@ -353,15 +446,29 @@ export class VehiclePhysicsBody {
     this.pitchRad = damp(this.pitchRad, clamp(-fwdG * 0.035 * suspFlex, -0.065, 0.055), 8.5, dt);
     this.rollRad = damp(this.rollRad, clamp(latG * 0.042 * suspFlex, -0.075, 0.075), 8.5, dt);
 
-    // Suspension corner vertical compression approximations
+    // 4-corner spring-damper wheel suspension (combines weight transfer + real terrain corner heights!)
     const frontComp = clamp(-this.pitchRad * 1.4, -0.08, 0.08);
     const rearComp = clamp(this.pitchRad * 1.4, -0.08, 0.08);
     const leftComp = clamp(this.rollRad * 1.3, -0.08, 0.08);
     const rightComp = clamp(-this.rollRad * 1.3, -0.08, 0.08);
-    this.suspCompressions[0] = frontComp + leftComp;
-    this.suspCompressions[1] = frontComp + rightComp;
-    this.suspCompressions[2] = rearComp + leftComp;
-    this.suspCompressions[3] = rearComp + rightComp;
+    const targets: [number, number, number, number] = [
+      frontComp + leftComp,
+      frontComp + rightComp,
+      rearComp + leftComp,
+      rearComp + rightComp,
+    ];
+    const springK = Math.min(180, spec.suspensionStiffness * 2.2);
+    const damperC = Math.min(26, spec.suspensionDamping * 2.1);
+    for (let c = 0; c < 4; c++) {
+      let wheelDelta = 0;
+      if (wheelGroundHeights) {
+        wheelDelta = clamp((wheelGroundHeights[c] - groundHeight) * 0.65, -0.1, 0.1);
+      }
+      const target = targets[c] + wheelDelta;
+      const force = (target - this.suspCompressions[c]) * springK - this.suspVel[c] * damperC;
+      this.suspVel[c] += force * dt;
+      this.suspCompressions[c] = clamp(this.suspCompressions[c] + this.suspVel[c] * dt, -0.12, 0.12);
+    }
 
     // Wheel spin & telemetry
     this.forwardSpeed = nextFwd;

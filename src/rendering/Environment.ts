@@ -4,19 +4,28 @@ import { TimeOfDayConfig, WeatherConfig } from '../game/GameConfig';
 export class EnvironmentSky {
   public readonly skyMesh: THREE.Mesh;
   public readonly waterMesh: THREE.Mesh;
+  public readonly vistaRing: THREE.Mesh;
   private readonly skyMaterial: THREE.ShaderMaterial;
   private readonly waterMaterial: THREE.MeshStandardMaterial;
+  private readonly waterBumpTex: THREE.CanvasTexture | null;
+  private readonly vistaMaterial: THREE.MeshStandardMaterial;
+  private readonly _topCol = new THREE.Color();
+  private readonly _horCol = new THREE.Color();
+  private readonly _overcastTop = new THREE.Color(0x2a313c);
+  private readonly _overcastHor = new THREE.Color(0x525c6b);
 
-  constructor(scene: THREE.Scene) {
-    const skyGeo = new THREE.SphereGeometry(1400, 24, 16);
+  constructor(scene: THREE.Scene, waterNormalMap?: THREE.CanvasTexture) {
+    this.waterBumpTex = waterNormalMap || null;
+
+    const skyGeo = new THREE.SphereGeometry(1600, 24, 16);
     this.skyMaterial = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
       uniforms: {
-        uTopColor: { value: new THREE.Color(0x3b4d7d) },
-        uHorizonColor: { value: new THREE.Color(0xf4ae78) },
-        uSunColor: { value: new THREE.Color(0xffd2a0) },
+        uTopColor: { value: new THREE.Color(0x2d588e) },
+        uHorizonColor: { value: new THREE.Color(0xf0b27a) },
+        uSunColor: { value: new THREE.Color(0xffdfa8) },
         uSunDir: { value: new THREE.Vector3(0.5, 0.3, 0.5).normalize() },
         uNight: { value: 0.2 },
       },
@@ -38,13 +47,15 @@ export class EnvironmentSky {
         void main() {
           vec3 dir = normalize(vWorldPos);
           float h = clamp(dir.y, 0.0, 1.0);
-          vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.55));
+          vec3 col = mix(uHorizonColor, uTopColor, pow(h, 0.48));
+          // Soft horizon Mie scatter glow
           float sunAmt = max(dot(dir, normalize(uSunDir)), 0.0);
-          col += uSunColor * pow(sunAmt, 36.0) * (1.1 - uNight * 0.65);
-          col += uSunColor * pow(sunAmt, 6.0) * 0.28 * (1.0 - uNight * 0.75);
-          // Subtle horizon band
-          float band = exp(-abs(dir.y) * 10.0) * 0.14;
-          col = mix(col, uHorizonColor, band);
+          col += uSunColor * pow(sunAmt, 48.0) * (1.35 - uNight * 0.75);
+          col += uSunColor * pow(sunAmt, 5.5) * 0.26 * (1.0 - uNight * 0.75);
+          // Subtle high-altitude cirrus cloud bands
+          float cloudBand = smoothstep(0.08, 0.45, h) * (1.0 - smoothstep(0.45, 0.85, h));
+          float wisp = sin(dir.x * 11.0 + dir.z * 7.0) * cos(dir.z * 9.0 - dir.x * 4.0);
+          col = mix(col, mix(uHorizonColor, vec3(1.0), 0.35), max(0.0, wisp) * cloudBand * 0.14 * (1.0 - uNight * 0.7));
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -52,14 +63,62 @@ export class EnvironmentSky {
     this.skyMesh = new THREE.Mesh(skyGeo, this.skyMaterial);
     scene.add(this.skyMesh);
 
-    // Coastal ocean spanning west & south edge
-    const waterGeo = new THREE.PlaneGeometry(2400, 2400, 1, 1);
+    // Distant Strada-style alpine mountain silhouette ring enclosing the world horizon
+    const ringSegs = 96;
+    const radius = 1040;
+    const ringGeo = new THREE.CylinderGeometry(radius, radius + 120, 190, ringSegs, 3, true);
+    const rPos = ringGeo.attributes.position as THREE.BufferAttribute;
+    const rCols = new Float32Array(rPos.count * 3);
+    const cLow = new THREE.Color(0x3a4754);
+    const cPeak = new THREE.Color(0x9da8b5);
+    const cTmp = new THREE.Color();
+    for (let i = 0; i < rPos.count; i++) {
+      const vx = rPos.getX(i);
+      const vy = rPos.getY(i);
+      const vz = rPos.getZ(i);
+      const ang = Math.atan2(vz, vx);
+      // Natural jagged alpine ridges, lower toward the open southern ocean!
+      const oceanGap = Math.max(0, Math.sin(ang + 0.35)); // open water side
+      const ridge =
+        (Math.sin(ang * 7.0) * 0.45 +
+          Math.cos(ang * 13.0 + 1.2) * 0.3 +
+          Math.sin(ang * 23.0 + 0.7) * 0.18 +
+          0.55) *
+        (1.0 - oceanGap * 0.78);
+      if (vy > 0) {
+        const peakH = Math.max(6, ridge * (vy > 40 ? 185 : 95));
+        rPos.setY(i, peakH);
+        cTmp.copy(cLow).lerp(cPeak, Math.min(1, peakH / 165));
+      } else {
+        rPos.setY(i, -12);
+        cTmp.copy(cLow);
+      }
+      rCols[i * 3] = cTmp.r;
+      rCols[i * 3 + 1] = cTmp.g;
+      rCols[i * 3 + 2] = cTmp.b;
+    }
+    ringGeo.setAttribute('color', new THREE.BufferAttribute(rCols, 3));
+    ringGeo.computeVertexNormals();
+    this.vistaMaterial = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.96,
+      metalness: 0.0,
+      side: THREE.BackSide,
+    });
+    this.vistaRing = new THREE.Mesh(ringGeo, this.vistaMaterial);
+    this.vistaRing.position.set(0, 0, 0);
+    scene.add(this.vistaRing);
+
+    // Shimmering coastal ocean with wave bump ripples
+    const waterGeo = new THREE.PlaneGeometry(2600, 2600, 1, 1);
     waterGeo.rotateX(-Math.PI / 2);
     this.waterMaterial = new THREE.MeshStandardMaterial({
-      color: 0x0e3b56,
-      roughness: 0.12,
-      metalness: 0.78,
-      envMapIntensity: 1.25,
+      color: 0x0f4c6e,
+      roughness: 0.14,
+      metalness: 0.72,
+      bumpMap: this.waterBumpTex || undefined,
+      bumpScale: 0.35,
+      envMapIntensity: 1.35,
     });
     this.waterMesh = new THREE.Mesh(waterGeo, this.waterMaterial);
     this.waterMesh.position.set(0, -1.6, 0);
@@ -72,32 +131,39 @@ export class EnvironmentSky {
     timeCfg: TimeOfDayConfig,
     weatherCfg: WeatherConfig,
     sunDir: THREE.Vector3,
-    scene: THREE.Scene
+    scene: THREE.Scene,
+    dt = 0.016
   ): void {
     this.skyMesh.position.set(followPos.x, 0, followPos.z);
 
-    const topCol = new THREE.Color(timeCfg.skyTop);
-    const horCol = new THREE.Color(timeCfg.skyHorizon);
-    if (weatherCfg.rainIntensity > 0) {
-      const overcast = new THREE.Color(0x2a313c);
-      topCol.lerp(overcast, weatherCfg.rainIntensity * 0.65);
-      horCol.lerp(new THREE.Color(0x4a5361), weatherCfg.rainIntensity * 0.55);
+    if (this.waterBumpTex) {
+      this.waterBumpTex.offset.x = (this.waterBumpTex.offset.x + dt * 0.018) % 1;
+      this.waterBumpTex.offset.y = (this.waterBumpTex.offset.y + dt * 0.012) % 1;
     }
 
-    this.skyMaterial.uniforms.uTopColor.value.copy(topCol);
-    this.skyMaterial.uniforms.uHorizonColor.value.copy(horCol);
+    this._topCol.setHex(timeCfg.skyTop);
+    this._horCol.setHex(timeCfg.skyHorizon);
+    if (weatherCfg.rainIntensity > 0) {
+      this._topCol.lerp(this._overcastTop, weatherCfg.rainIntensity * 0.65);
+      this._horCol.lerp(this._overcastHor, weatherCfg.rainIntensity * 0.55);
+    }
+
+    this.skyMaterial.uniforms.uTopColor.value.copy(this._topCol);
+    this.skyMaterial.uniforms.uHorizonColor.value.copy(this._horCol);
     this.skyMaterial.uniforms.uSunColor.value.setHex(timeCfg.sunColor);
     this.skyMaterial.uniforms.uSunDir.value.copy(sunDir);
     this.skyMaterial.uniforms.uNight.value = timeCfg.nightFactor;
-    scene.background = horCol;
+    scene.background = this._horCol;
 
-    this.waterMaterial.color.setHex(timeCfg.nightFactor > 0.6 ? 0x071a2b : 0x104463);
-    this.waterMaterial.roughness = 0.08 + weatherCfg.rainIntensity * 0.14;
+    this.waterMaterial.color.setHex(timeCfg.nightFactor > 0.6 ? 0x071a2b : 0x0e4f73);
+    this.waterMaterial.roughness = 0.12 + weatherCfg.rainIntensity * 0.16;
   }
 
   public dispose(): void {
     this.skyMesh.geometry.dispose();
     this.skyMaterial.dispose();
+    this.vistaRing.geometry.dispose();
+    this.vistaMaterial.dispose();
     this.waterMesh.geometry.dispose();
     this.waterMaterial.dispose();
   }

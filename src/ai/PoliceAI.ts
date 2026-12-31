@@ -83,10 +83,10 @@ export class PoliceSystem {
     nightFactor: number,
     inRace: boolean,
     enabled: boolean
-  ): { hud: PursuitHUDState; maxImpact: number } {
+  ): { hud: PursuitHUDState; maxImpact: number; hitBody: VehiclePhysicsBody | null } {
     if (!enabled) {
       if (this.active) this.clearPursuit();
-      return { hud: this.getHUDState(0), maxImpact: 0 };
+      return { hud: this.getHUDState(0), maxImpact: 0, hitBody: null };
     }
 
     // Detect speeding or active street racing
@@ -104,6 +104,7 @@ export class PoliceSystem {
     const desiredUnits = this.active ? Math.min(this.maxUnits, Math.max(1, this.heatLevel - (this.heatLevel > 1 ? 1 : 0))) : 0;
     let unitsInRange = 0;
     let maxImpact = 0;
+    let hitBody: VehiclePhysicsBody | null = null;
 
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
@@ -138,7 +139,10 @@ export class PoliceSystem {
 
         physics.stepVehicle(u.body, dt, input, 'arcade', 1.05, false);
         const impact = physics.resolveVehiclePair(playerBody, u.body);
-        if (impact > maxImpact) maxImpact = impact;
+        if (impact > maxImpact) {
+          maxImpact = impact;
+          hitBody = u.body;
+        }
 
         // If extremely far away during active chase, reposition cleanly behind sightline
         if (dist > 220) {
@@ -167,6 +171,15 @@ export class PoliceSystem {
       }
     }
 
+    // Resolve police-vs-police collisions
+    for (let i = 0; i < this.units.length; i++) {
+      if (!this.units[i].active) continue;
+      for (let j = i + 1; j < this.units.length; j++) {
+        if (!this.units[j].active) continue;
+        physics.resolveVehiclePair(this.units[i].body, this.units[j].body);
+      }
+    }
+
     // Evasion cooldown
     if (this.active) {
       if (unitsInRange === 0) {
@@ -181,7 +194,15 @@ export class PoliceSystem {
       }
     }
 
-    return { hud: this.getHUDState(unitsInRange), maxImpact };
+    return { hud: this.getHUDState(unitsInRange), maxImpact, hitBody };
+  }
+
+  public getActiveBodies(): VehiclePhysicsBody[] {
+    const out: VehiclePhysicsBody[] = [];
+    for (const u of this.units) {
+      if (u.active) out.push(u.body);
+    }
+    return out;
   }
 
   public getActivePositions(): Array<{ x: number; z: number; yaw: number }> {

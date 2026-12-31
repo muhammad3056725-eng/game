@@ -3,6 +3,12 @@ import { VehicleControlInput } from '../vehicles/VehicleController';
 import { GamepadInput } from './GamepadInput';
 import { TouchInput } from './TouchInput';
 
+function isEditableElement(el: EventTarget | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+}
+
 export class InputManager {
   public readonly touch = new TouchInput();
   private readonly gamepad = new GamepadInput();
@@ -20,10 +26,13 @@ export class InputManager {
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
+    document.addEventListener('visibilitychange', this.handleVisibility);
   }
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     this.onFirstGesture?.();
+    if (isEditableElement(e.target)) return;
+
     const code = e.code;
     if (
       code === 'ArrowUp' ||
@@ -36,12 +45,12 @@ export class InputManager {
     }
 
     if (!this.keys.has(code)) {
-      if (code === 'KeyC') this.onCameraSwitch?.();
+      if (code === 'KeyC' || code === 'KeyV') this.onCameraSwitch?.();
       if (code === 'KeyR') this.onResetVehicle?.();
       if (code === 'Escape' || code === 'KeyP') this.onPauseToggle?.();
       if (code === 'KeyE' || code === 'Enter') this.onInteract?.();
       if (code === 'KeyQ') this.shiftDownPending = true;
-      if (code === 'KeyF' || code === 'ShiftLeft') this.shiftUpPending = true;
+      if (code === 'KeyF') this.shiftUpPending = true;
     }
     this.keys.add(code);
   };
@@ -55,6 +64,20 @@ export class InputManager {
     this.touch.reset();
   };
 
+  private handleVisibility = (): void => {
+    if (document.hidden) {
+      this.keys.clear();
+      this.touch.reset();
+    }
+  };
+
+  public clearAll(): void {
+    this.keys.clear();
+    this.touch.reset();
+    this.shiftUpPending = false;
+    this.shiftDownPending = false;
+  }
+
   public sampleVehicleInput(touchSensitivity = 1.0): VehicleControlInput {
     const gp = this.gamepad.poll();
 
@@ -62,6 +85,7 @@ export class InputManager {
     let brake = 0;
     let steer = 0;
     let handbrake = false;
+    let nitro = false;
 
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.touch.throttle) throttle = 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.touch.brake) brake = 1;
@@ -70,6 +94,7 @@ export class InputManager {
     if (this.touch.left) steer += clamp(touchSensitivity, 0.5, 1.5);
     if (this.touch.right) steer -= clamp(touchSensitivity, 0.5, 1.5);
     if (this.keys.has('Space') || this.touch.handbrake) handbrake = true;
+    if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('KeyN') || this.touch.nitro) nitro = true;
 
     if (gp.connected) {
       throttle = Math.max(throttle, gp.throttle);
@@ -90,6 +115,7 @@ export class InputManager {
       brake,
       steer: clamp(steer, -1, 1),
       handbrake,
+      nitro,
       shiftUp,
       shiftDown,
     };
@@ -99,5 +125,6 @@ export class InputManager {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibility);
   }
 }

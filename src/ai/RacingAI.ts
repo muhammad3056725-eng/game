@@ -49,7 +49,6 @@ export class RacingAI {
   ): VehicleControlInput {
     const out = emptyVehicleInput();
     if (this.finished || waypoints.length === 0) {
-      out.brake = 0.8;
       return out;
     }
 

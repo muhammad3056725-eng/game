@@ -15,6 +15,8 @@ export class LightingRig {
   private _hemiSky = new THREE.Color();
   private _hemiGround = new THREE.Color();
   private _fogColor = new THREE.Color();
+  private _rainFogTint = new THREE.Color(0x3a4350);
+  private _sunDir = new THREE.Vector3();
 
   constructor(scene: THREE.Scene, initialQuality: QualityProfile, isSoftwareGl: boolean) {
     const q = QUALITY_PROFILES[initialQuality];
@@ -27,15 +29,15 @@ export class LightingRig {
     this.sunLight = new THREE.DirectionalLight(0xffba75, 2.5);
     this.sunLight.castShadow = !isSoftwareGl && q.shadowsEnabled;
     this.sunLight.shadow.mapSize.set(this.shadowMapSize, this.shadowMapSize);
-    const d = 82;
+    const d = 68;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 260;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.03;
+    this.sunLight.shadow.camera.near = 15;
+    this.sunLight.shadow.camera.far = 230;
+    this.sunLight.shadow.bias = -0.0006;
+    this.sunLight.shadow.normalBias = 0.035;
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
@@ -43,7 +45,7 @@ export class LightingRig {
     this.rimLight.position.set(-55, 32, -55);
     scene.add(this.rimLight);
 
-    this.fog = new THREE.FogExp2(0xd9a17a, 0.0016);
+    this.fog = new THREE.FogExp2(0xd9a17a, 0.00145);
     scene.fog = this.fog;
   }
 
@@ -72,12 +74,16 @@ export class LightingRig {
       Math.sin(timeCfg.sunAzimuth) * cosEl * 130
     );
 
+    // Snap shadow anchor to 2m grid to prevent shadow edge shimmer
+    const sx = Math.round(followPos.x / 2) * 2;
+    const sz = Math.round(followPos.z / 2) * 2;
+    this._tempTarget.set(sx, followPos.y, sz);
+
     this.sunLight.position.set(
-      followPos.x + this.sunOffset.x,
+      sx + this.sunOffset.x,
       followPos.y + this.sunOffset.y,
-      followPos.z + this.sunOffset.z
+      sz + this.sunOffset.z
     );
-    this._tempTarget.copy(followPos);
     this.sunLight.target.position.copy(this._tempTarget);
 
     this._sunColor.setHex(timeCfg.sunColor);
@@ -94,14 +100,14 @@ export class LightingRig {
 
     this._fogColor.setHex(timeCfg.fogColor);
     if (weatherCfg.rainIntensity > 0) {
-      this._fogColor.lerp(new THREE.Color(0x3a4350), weatherCfg.rainIntensity * 0.55);
+      this._fogColor.lerp(this._rainFogTint, weatherCfg.rainIntensity * 0.55);
     }
     this.fog.color.copy(this._fogColor);
     this.fog.density = timeCfg.fogDensity * weatherCfg.fogMultiplier;
 
     renderer.toneMappingExposure = timeCfg.exposure * (weatherCfg.rainIntensity > 0.5 ? 0.94 : 1);
 
-    const sunDir = this.sunOffset.clone().normalize();
-    return { nightFactor: timeCfg.nightFactor, sunDirection: sunDir };
+    this._sunDir.copy(this.sunOffset).normalize();
+    return { nightFactor: timeCfg.nightFactor, sunDirection: this._sunDir };
   }
 }

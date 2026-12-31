@@ -4,6 +4,7 @@ export class TouchInput {
   public throttle = false;
   public brake = false;
   public handbrake = false;
+  public nitro = false;
   public shiftUpQueued = false;
   public shiftDownQueued = false;
 
@@ -13,5 +14,6 @@ export class TouchInput {
     this.throttle = false;
     this.brake = false;
     this.handbrake = false;
+    this.nitro = false;
   }
 }

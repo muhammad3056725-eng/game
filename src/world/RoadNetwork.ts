@@ -23,6 +23,7 @@ export interface RoadSegment {
   dirX: number;
   dirZ: number;
   hasLights: boolean;
+  isShortcut?: boolean;
 }
 
 export interface GarageLocation {
@@ -58,7 +59,8 @@ export class RoadNetwork {
     surface: RoadSurface,
     region: RegionId,
     speedLimitKmh: number,
-    hasLights = true
+    hasLights = true,
+    isShortcut = false
   ): void {
     const a = this.nodes.get(idA);
     const b = this.nodes.get(idB);
@@ -78,6 +80,7 @@ export class RoadNetwork {
       dirX: dx / length,
       dirZ: dz / length,
       hasLights,
+      isShortcut,
     };
     this.segments.push(seg);
     this.adjacency.get(idA)?.push(seg);
@@ -109,6 +112,9 @@ export class RoadNetwork {
     this.addSeg('DT_C', 'DT_S', 20, 'asphalt', 'downtown', 80);
     this.addSeg('DT_NE', 'DT_E', 18, 'asphalt', 'downtown', 75);
     this.addSeg('DT_E', 'DT_SE', 18, 'asphalt', 'downtown', 75);
+
+    // Downtown Diagonal Shortcut Alley (DT_C -> DT_NW) cutting straight across plaza
+    this.addSeg('DT_C', 'DT_NW', 14, 'asphalt', 'downtown', 130, false, true);
 
     // 2. Industrial District (east: x 280..540)
     this.addNode('IN_NW', 280, 0, -90, 'industrial');

@@ -1,5 +1,7 @@
 import { HandlingMode } from '../game/types';
+import { clamp } from '../utils/MathUtils';
 import { VehicleControlInput } from '../vehicles/VehicleController';
+import { DOWNTOWN_BOOST_PADS, queryRampAt } from '../world/DowntownDetail';
 import { RoadNetwork } from '../world/RoadNetwork';
 import { TerrainSystem } from '../world/Terrain';
 import { CollisionSystem } from './CollisionSystem';
@@ -22,12 +24,55 @@ export class PhysicsWorld {
     input: VehicleControlInput,
     handlingMode: HandlingMode,
     weatherGripMul: number,
-    manualTransmission: boolean
-  ): { hitStatic: boolean; impactIntensity: number } {
+    manualTransmission: boolean,
+    holdStill = false
+  ): { hitStatic: boolean; impactIntensity: number; hitBoostPad: boolean } {
     const roadQ = this.roads.queryClosestRoad(body.x, body.z);
     const offRoad = roadQ.edgeDist > 2.6;
-    const groundY = this.terrain.getHeightAt(body.x, body.z);
+    let groundY = this.terrain.getHeightAt(body.x, body.z);
     const normal = this.terrain.getNormalAt(body.x, body.z);
+    let effNormX = normal.nx;
+    let effNormZ = normal.nz;
+
+    // Downtown driveable jump ramps
+    const ramp = queryRampAt(body.x, body.z);
+    if (ramp && ramp.height >= groundY - 0.15) {
+      groundY = Math.max(groundY, ramp.height);
+      effNormX = ramp.normalX;
+      effNormZ = ramp.normalZ;
+      if (!holdStill && ramp.launchFactor > 0 && body.speedKmh > 52 && body.vy < 2.2) {
+        body.vy = Math.max(body.vy, clamp(body.forwardSpeed * 0.34, 4.8, 12.2));
+        body.airborne = true;
+      }
+    }
+
+    // Downtown Nitro Boost Pads
+    let hitBoostPad = false;
+    if (!holdStill && body.boostPadCooldown <= 0 && !body.airborne) {
+      for (let i = 0; i < DOWNTOWN_BOOST_PADS.length; i++) {
+        const pad = DOWNTOWN_BOOST_PADS[i];
+        const dx = body.x - pad.x;
+        const dz = body.z - pad.z;
+        if (dx * dx + dz * dz <= pad.radius * pad.radius) {
+          body.boostPadCooldown = 1.6;
+          body.nitro = 1.0;
+          body.vx += Math.sin(body.yaw) * 9.5;
+          body.vz += Math.cos(body.yaw) * 9.5;
+          hitBoostPad = true;
+          break;
+        }
+      }
+    }
+
+    // 4-corner wheel raycast terrain heights (FL, FR, RL, RR) for realistic suspension travel!
+    const sinY = Math.sin(body.yaw);
+    const cosY = Math.cos(body.yaw);
+    const hTW = body.spec.trackWidth * 0.5;
+    const hWB = body.spec.wheelbase * 0.5;
+    const fl = this.terrain.getHeightAt(body.x + cosY * hTW + sinY * hWB, body.z - sinY * hTW + cosY * hWB);
+    const fr = this.terrain.getHeightAt(body.x - cosY * hTW + sinY * hWB, body.z + sinY * hTW + cosY * hWB);
+    const rl = this.terrain.getHeightAt(body.x + cosY * hTW - sinY * hWB, body.z - sinY * hTW - cosY * hWB);
+    const rr = this.terrain.getHeightAt(body.x - cosY * hTW - sinY * hWB, body.z + sinY * hTW - cosY * hWB);
 
     body.step(
       dt,
@@ -38,8 +83,10 @@ export class PhysicsWorld {
       offRoad,
       manualTransmission,
       groundY,
-      normal.nx,
-      normal.nz
+      effNormX,
+      effNormZ,
+      [fl, fr, rl, rr],
+      holdStill
     );
 
     // Keep car above sea floor slightly if driving off coastal cliff
@@ -55,9 +102,9 @@ export class PhysicsWorld {
     );
     if (hit) {
       body.applyStaticCollision(hit.normalX, hit.normalZ, hit.penetration, hit.localHitX, hit.localHitZ);
-      return { hitStatic: true, impactIntensity: body.lastImpactIntensity };
+      return { hitStatic: true, impactIntensity: body.lastImpactIntensity, hitBoostPad };
     }
-    return { hitStatic: false, impactIntensity: 0 };
+    return { hitStatic: false, impactIntensity: 0, hitBoostPad };
   }
 
   /**

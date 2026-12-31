@@ -25,8 +25,24 @@ export class TrafficVehicle {
     contactShadowTex: THREE.CanvasTexture,
     terrain: TerrainSystem
   ) {
-    const baseSpec = VEHICLE_REGISTRY[Math.floor(Math.random() * 4)];
-    const custom = createDefaultCustomization(colorHex);
+    const trafficIds = [
+      'hikari-chibi',
+      'matsuda-komorebi',
+      'volkner-kombi',
+      'crownline-sovereign',
+      'hauler-freighter',
+      'stallion-gt69',
+      'summit-luxury-4x4',
+      'medevac-ambulance',
+      'metro-transit-bus',
+    ];
+    const pickedId = trafficIds[Math.floor(Math.random() * trafficIds.length)];
+    const baseSpec = VEHICLE_REGISTRY.find((v) => v.id === pickedId) || VEHICLE_REGISTRY[0];
+    const finalColor =
+      pickedId === 'medevac-ambulance' || pickedId === 'metro-transit-bus'
+        ? baseSpec.defaultColor
+        : colorHex;
+    const custom = createDefaultCustomization(finalColor);
     custom.paintFinish = 'gloss';
     custom.spoilerStyle = 0;
     custom.bodyKit = 0;

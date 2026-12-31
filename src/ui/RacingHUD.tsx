@@ -1,5 +1,6 @@
-import { Camera, Pause, RotateCcw } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { Activity, Camera, Pause, RotateCcw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { CAMERA_ORDER } from '../camera/CameraManager';
 import { ProjectApexGame } from '../game/Game';
 import { CAMERA_LABELS, useApexStore } from '../game/store';
 import { formatTime } from '../utils/MathUtils';
@@ -11,7 +12,30 @@ interface RacingHUDProps {
 export function RacingHUD({ game }: RacingHUDProps) {
   const hud = useApexStore((s) => s.hud);
   const profile = useApexStore((s) => s.profile);
+  const perfOverlayOpen = useApexStore((s) => s.perfOverlayOpen);
+  const togglePerfOverlay = useApexStore((s) => s.togglePerfOverlay);
   const mapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [camOpen, setCamOpen] = useState(false);
+  const [isTouchDevice, setIsTouchDevice] = useState(false);
+  const [isShortScreen, setIsShortScreen] = useState(false);
+  const draggingOrbit = useRef(false);
+  const lastDrag = useRef({ x: 0, y: 0 });
+
+  useEffect(() => {
+    const check = () => {
+      setIsTouchDevice(
+        'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth < 768
+      );
+      setIsShortScreen(window.innerHeight <= 480);
+    };
+    check();
+    window.addEventListener('resize', check);
+    return () => window.removeEventListener('resize', check);
+  }, []);
+
+  const touchMode = profile?.settings.showTouchControls || 'auto';
+  const showTouchLayout = touchMode === 'on' || (touchMode === 'auto' && isTouchDevice);
+  const compactHud = showTouchLayout || isShortScreen;
 
   const isMph = profile?.settings.units === 'mph';
   const speedDisplay = Math.round(hud.speedKmh * (isMph ? 0.621371 : 1));
@@ -109,8 +133,33 @@ export function RacingHUD({ game }: RacingHUDProps) {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 sm:p-5">
+      {/* Drag surface when Orbit camera is active */}
+      {hud.cameraMode === 'orbit' && (
+        <div
+          className="fixed inset-0 pointer-events-auto cursor-grab active:cursor-grabbing z-0 touch-none"
+          onPointerDown={(e) => {
+            draggingOrbit.current = true;
+            lastDrag.current = { x: e.clientX, y: e.clientY };
+          }}
+          onPointerMove={(e) => {
+            if (!draggingOrbit.current) return;
+            game.addDrivingOrbit(e.clientX - lastDrag.current.x, e.clientY - lastDrag.current.y);
+            lastDrag.current = { x: e.clientX, y: e.clientY };
+          }}
+          onPointerUp={() => {
+            draggingOrbit.current = false;
+          }}
+          onPointerCancel={() => {
+            draggingOrbit.current = false;
+          }}
+          onPointerLeave={() => {
+            draggingOrbit.current = false;
+          }}
+        />
+      )}
+
       {/* Top Bar: Region / Race Progress + Quick Buttons */}
-      <div className="flex items-start justify-between gap-3">
+      <div className="relative z-10 flex items-start justify-between gap-3">
         <div className="space-y-1.5">
           {hud.race.active ? (
             <div className="bg-[#0a0d12]/88 border border-white/10 px-3.5 py-2 flex items-center gap-4 tabular-nums">
@@ -190,39 +239,141 @@ export function RacingHUD({ game }: RacingHUDProps) {
               )}
             </div>
           )}
+
+          {/* Compact top-left minimap on touch / phone landscape so steering buttons never cover it */}
+          {compactHud && (
+            <div className="border border-white/15 overflow-hidden bg-[#0a0d12]/88 w-[88px] h-[88px]">
+              <canvas ref={mapCanvasRef} width={88} height={88} className="block" />
+            </div>
+          )}
         </div>
 
-        {/* Top Right Compact Controls */}
-        <div className="pointer-events-auto flex items-center gap-1.5">
-          <button
-            onClick={() => game.cycleCameraMode()}
-            className="flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium bg-[#0a0d12]/84 text-stone-200 border border-white/12 hover:border-amber-400/60 cursor-pointer whitespace-nowrap"
-            title="Switch Camera (C)"
-          >
-            <Camera className="w-3.5 h-3.5 text-amber-400" />
-            <span className="hidden sm:inline">{CAMERA_LABELS[hud.cameraMode]}</span>
-          </button>
-          <button
-            onClick={() => game.resetPlayerToRoad()}
-            className="p-2 bg-[#0a0d12]/84 text-stone-200 border border-white/12 hover:border-amber-400/60 cursor-pointer"
-            title="Reset Car (R)"
-            aria-label="Reset Car"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={() => game.setScreen('paused')}
-            className="p-2 bg-[#0a0d12]/84 text-stone-200 border border-white/12 hover:border-amber-400/60 cursor-pointer"
-            title="Pause (Esc)"
-            aria-label="Pause"
-          >
-            <Pause className="w-3.5 h-3.5" />
-          </button>
+        {/* Top Right Compact Controls + Toggleable Performance Overlay */}
+        <div className="flex flex-col items-end gap-1.5">
+          <div className="pointer-events-auto relative flex items-center gap-1.5">
+            <button
+              onClick={(e) => {
+                e.currentTarget.blur();
+                togglePerfOverlay();
+              }}
+              className={`p-2 border cursor-pointer ${
+                perfOverlayOpen
+                  ? 'bg-amber-500 text-neutral-950 border-amber-300'
+                  : 'bg-[#0a0d12]/84 text-stone-200 border-white/12 hover:border-amber-400/60'
+              }`}
+              title="Toggle Performance Overlay (F3)"
+              aria-label="Toggle Performance Overlay"
+            >
+              <Activity className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setCamOpen((v) => !v);
+              }}
+              className="flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium bg-[#0a0d12]/84 text-stone-200 border border-white/12 hover:border-amber-400/60 cursor-pointer whitespace-nowrap"
+              title="Select Camera View (C to cycle)"
+            >
+              <Camera className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">{CAMERA_LABELS[hud.cameraMode]}</span>
+            </button>
+            {camOpen && (
+              <div className="absolute right-0 top-10 bg-[#0a0d12]/96 border border-white/15 p-1 flex flex-col min-w-[128px] z-30">
+                {CAMERA_ORDER.map((mode) => (
+                  <button
+                    key={mode}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      game.setCameraMode(mode);
+                      setCamOpen(false);
+                    }}
+                    className={`px-2.5 py-1.5 text-xs text-left cursor-pointer ${
+                      hud.cameraMode === mode
+                        ? 'bg-amber-500 text-neutral-950 font-semibold'
+                        : 'text-stone-200 hover:bg-white/10'
+                    }`}
+                  >
+                    {CAMERA_LABELS[mode]}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button
+              onClick={(e) => {
+                e.currentTarget.blur();
+                game.resetPlayerToRoad();
+              }}
+              className="p-2 bg-[#0a0d12]/84 text-stone-200 border border-white/12 hover:border-amber-400/60 cursor-pointer"
+              title="Reset Car (R)"
+              aria-label="Reset Car"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={(e) => {
+                e.currentTarget.blur();
+                game.setScreen('paused');
+              }}
+              className="p-2 bg-[#0a0d12]/84 text-stone-200 border border-white/12 hover:border-amber-400/60 cursor-pointer"
+              title="Pause (Esc)"
+              aria-label="Pause"
+            >
+              <Pause className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {perfOverlayOpen && (
+            <div className="bg-[#0a0d12]/92 border border-white/15 px-2.5 py-2 text-[10px] font-mono tabular-nums text-stone-200 min-w-[160px] space-y-0.5">
+              <div className="flex justify-between gap-3">
+                <span className="text-stone-400">FPS</span>
+                <span className={hud.fps >= 55 ? 'text-emerald-400' : hud.fps >= 30 ? 'text-amber-400' : 'text-red-400'}>
+                  {hud.fps}
+                </span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-stone-400">Frame</span>
+                <span>{hud.frameTimeMs.toFixed(1)} ms</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-stone-400">Draws</span>
+                <span className={hud.drawCalls < 150 ? 'text-emerald-400' : hud.drawCalls < 250 ? 'text-amber-400' : 'text-red-400'}>
+                  {hud.drawCalls}
+                </span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-stone-400">Tris</span>
+                <span>{hud.triangles.toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-stone-400">Geo/Tex</span>
+                <span>
+                  {hud.geometries}/{hud.textures}
+                </span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-stone-400">Physics</span>
+                <span>{hud.physicsMs.toFixed(2)} ms</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-stone-400">Heap</span>
+                <span>{hud.jsHeapMb !== null ? `${hud.jsHeapMb} MB` : 'N/A'}</span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Center Messages: Countdown / Wrong Way / Drift Score / Event Prompt */}
+      {/* Center Messages: Takedown / Countdown / Wrong Way / Drift Score / Event Prompt */}
       <div className="flex flex-col items-center gap-2">
+        {hud.takedownLabel && (
+          <div
+            className="px-5 py-1.5 bg-amber-500 text-neutral-950 border border-amber-200 text-sm sm:text-base font-extrabold tracking-widest uppercase shadow-lg"
+            style={{ fontFamily: 'var(--font-display)' }}
+          >
+            {hud.takedownLabel}
+          </div>
+        )}
+
         {hud.race.active && hud.race.countdown >= 0 && (
           <div
             className="text-6xl sm:text-7xl font-bold text-amber-400 drop-shadow-[0_4px_12px_rgba(0,0,0,0.85)]"
@@ -266,60 +417,100 @@ export function RacingHUD({ game }: RacingHUDProps) {
         )}
       </div>
 
-      {/* Bottom Row: Minimap (left) + Digital/Analog Tachometer (right) */}
-      <div className="flex items-end justify-between gap-3">
-        <div className="hidden sm:block border border-white/15 overflow-hidden bg-[#0a0d12]/90">
-          <canvas ref={mapCanvasRef} width={148} height={148} className="block" />
-        </div>
-
-        <div className="flex items-end gap-3 ml-auto">
-          <div className="hidden md:block text-[11px] text-stone-400 bg-[#0a0d12]/72 border border-white/8 px-2.5 py-1">
-            WASD drive · Space handbrake · C camera · R reset
+      {/* Bottom Row: Desktop Minimap (left) + Speedometer (bottom-center on touch/phone, bottom-right on desktop) */}
+      <div
+        className={`relative z-10 flex items-end gap-3 ${
+          compactHud ? 'justify-center pb-0' : 'justify-between'
+        }`}
+      >
+        {!compactHud && (
+          <div className="border border-white/15 overflow-hidden bg-[#0a0d12]/90">
+            <canvas ref={mapCanvasRef} width={148} height={148} className="block" />
           </div>
+        )}
 
-          <div className="relative bg-[#0a0d12]/88 border border-white/12 px-4 py-3 flex items-center gap-3">
-            <div className="relative w-16 h-16 flex items-center justify-center">
-              <svg viewBox="0 0 100 100" className="w-full h-full -rotate-[215deg]">
-                <circle
-                  cx="50"
-                  cy="50"
-                  r="40"
-                  fill="none"
-                  stroke="rgba(255,255,255,0.12)"
-                  strokeWidth="7"
-                  strokeDasharray={`${arcTotal} 300`}
-                  strokeLinecap="butt"
-                />
-                <circle
-                  cx="50"
-                  cy="50"
-                  r="40"
-                  fill="none"
-                  stroke={rpmPct > 0.86 ? '#ef4444' : '#f59e0b'}
-                  strokeWidth="7"
-                  strokeDasharray={`${arcTotal} 300`}
-                  strokeDashoffset={arcOffset}
-                  strokeLinecap="butt"
-                />
-              </svg>
-              <span
-                className="absolute text-xl font-bold text-white tabular-nums"
-                style={{ fontFamily: 'var(--font-display)' }}
-              >
-                {gearLabel}
-              </span>
+        <div className={`flex items-end gap-3 ${compactHud ? '' : 'ml-auto'}`}>
+          {!compactHud && (
+            <div className="hidden md:block text-[11px] text-stone-400 bg-[#0a0d12]/72 border border-white/8 px-2.5 py-1">
+              WASD drive · Shift/N nitro · Space handbrake · C camera · R reset
+            </div>
+          )}
+
+          <div
+            className={`relative bg-[#0a0d12]/88 border border-white/12 flex flex-col ${
+              compactHud ? 'px-2.5 py-1.5 gap-1' : 'px-4 py-3 gap-2'
+            }`}
+          >
+            <div className={`flex items-center ${compactHud ? 'gap-2' : 'gap-3'}`}>
+              <div className={`relative flex items-center justify-center ${compactHud ? 'w-11 h-11' : 'w-16 h-16'}`}>
+                <svg viewBox="0 0 100 100" className="w-full h-full -rotate-[215deg]">
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="40"
+                    fill="none"
+                    stroke="rgba(255,255,255,0.12)"
+                    strokeWidth="7"
+                    strokeDasharray={`${arcTotal} 300`}
+                    strokeLinecap="butt"
+                  />
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="40"
+                    fill="none"
+                    stroke={rpmPct > 0.86 ? '#ef4444' : '#f59e0b'}
+                    strokeWidth="7"
+                    strokeDasharray={`${arcTotal} 300`}
+                    strokeDashoffset={arcOffset}
+                    strokeLinecap="butt"
+                  />
+                </svg>
+                <span
+                  className={`absolute font-bold text-white tabular-nums ${compactHud ? 'text-sm' : 'text-xl'}`}
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
+                  {gearLabel}
+                </span>
+              </div>
+
+              <div className={`text-right ${compactHud ? 'min-w-[58px]' : 'min-w-[76px]'}`}>
+                <div
+                  className={`font-bold leading-none text-white tabular-nums ${
+                    compactHud ? 'text-2xl' : 'text-3xl sm:text-4xl'
+                  }`}
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
+                  {speedDisplay}
+                </div>
+                <div className={`text-stone-400 font-mono tabular-nums ${compactHud ? 'text-[9px] mt-0.5' : 'text-[11px] mt-1'}`}>
+                  {compactHud ? unitLabel : `${unitLabel} · ${Math.round(hud.rpm / 100) * 100} RPM`}
+                </div>
+              </div>
             </div>
 
-            <div className="text-right min-w-[76px]">
-              <div
-                className="text-3xl sm:text-4xl font-bold leading-none text-white tabular-nums"
-                style={{ fontFamily: 'var(--font-display)' }}
+            {/* Nitro Reserve Bar */}
+            <div className="flex items-center gap-1.5">
+              <span
+                className={`text-[9px] font-bold tracking-wider uppercase ${
+                  hud.nitroActive ? 'text-amber-300' : 'text-cyan-400'
+                }`}
               >
-                {speedDisplay}
+                {compactHud ? 'NOS' : 'Nitro'}
+              </span>
+              <div className="flex-1 h-1.5 bg-white/12 overflow-hidden min-w-[60px]">
+                <div
+                  className={`h-full transition-[width] duration-75 ${
+                    hud.nitroActive ? 'bg-amber-400' : 'bg-cyan-400'
+                  }`}
+                  style={{ width: `${Math.round(hud.nitro * 100)}%` }}
+                />
               </div>
-              <div className="text-[11px] text-stone-400 mt-1 font-mono tabular-nums">
-                {unitLabel} · {Math.round(hud.rpm / 100) * 100} RPM
-              </div>
+              {!compactHud && (
+                <span className="text-[10px] font-mono tabular-nums text-stone-400 w-8 text-right">
+                  {Math.round(hud.nitro * 100)}%
+                </span>
+              )}
             </div>
           </div>
         </div>

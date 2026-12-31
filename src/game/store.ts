@@ -20,6 +20,7 @@ export interface ApexStoreState {
   lastResult: RaceResultSummary | null;
   selectedGarageVehicleId: string;
   toast: { id: number; text: string } | null;
+  perfOverlayOpen: boolean;
 
   setScreen: (screen: ScreenMode) => void;
   setLoading: (progress: number, stage: string) => void;
@@ -30,6 +31,7 @@ export interface ApexStoreState {
   setSelectedGarageVehicleId: (id: string) => void;
   showToast: (text: string) => void;
   clearToast: () => void;
+  togglePerfOverlay: () => void;
   updateSettingsLocal: (partial: Partial<GameSettings>) => void;
   updateCustomizationLocal: (vehicleId: string, custom: VehicleCustomization) => void;
 }
@@ -42,6 +44,8 @@ const initialHud: HUDSnapshot = {
   throttle: 0,
   brake: 0,
   handbrake: false,
+  nitro: 1,
+  nitroActive: false,
   driftAngleDeg: 0,
   region: 'downtown',
   regionLabel: 'Metropolitan Downtown',
@@ -79,9 +83,16 @@ const initialHud: HUDSnapshot = {
   playerYaw: 0,
   minimapEntities: [],
   fps: 60,
+  frameTimeMs: 16.7,
   drawCalls: 0,
+  triangles: 0,
+  geometries: 0,
+  textures: 0,
+  jsHeapMb: null,
   physicsMs: 0,
   audioUnlocked: false,
+  takedownLabel: null,
+  takedownCount: 0,
 };
 
 let toastSeq = 0;
@@ -95,8 +106,9 @@ export const useApexStore = create<ApexStoreState>((set) => ({
   profile: null,
   hud: initialHud,
   lastResult: null,
-  selectedGarageVehicleId: 'apex-gt4',
+  selectedGarageVehicleId: 'apex-valkyrie',
   toast: null,
+  perfOverlayOpen: false,
 
   setScreen: (screen) =>
     set((state) => ({
@@ -116,6 +128,7 @@ export const useApexStore = create<ApexStoreState>((set) => ({
   setSelectedGarageVehicleId: (selectedGarageVehicleId) => set({ selectedGarageVehicleId }),
   showToast: (text) => set({ toast: { id: ++toastSeq, text } }),
   clearToast: () => set({ toast: null }),
+  togglePerfOverlay: () => set((state) => ({ perfOverlayOpen: !state.perfOverlayOpen })),
   updateSettingsLocal: (partial) =>
     set((state) => {
       if (!state.profile) return state;
@@ -145,6 +158,9 @@ export const CAMERA_LABELS: Record<CameraMode, string> = {
   chase: 'Chase',
   closeChase: 'Close Chase',
   hood: 'Hood',
+  bumper: 'Bumper',
   cockpit: 'Cockpit',
+  dash: 'Dash',
+  orbit: 'Orbit',
   cinematic: 'Cinematic',
 };

@@ -9,7 +9,7 @@ interface MainMenuProps {
 
 export function MainMenu({ game }: MainMenuProps) {
   const profile = useApexStore((s) => s.profile);
-  const activeSpec = getVehicleSpec(profile?.activeVehicleId || 'apex-gt4');
+  const activeSpec = getVehicleSpec(profile?.activeVehicleId || 'apex-valkyrie');
 
   const menuActions = [
     {
@@ -50,15 +50,15 @@ export function MainMenu({ game }: MainMenuProps) {
   ];
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between">
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between overflow-y-auto">
       {/* Subtle directional gradient scrim so left menu stays crisp over 3D car */}
-      <div className="absolute inset-0 bg-gradient-to-r from-[#07090d]/92 via-[#07090d]/45 to-transparent" />
+      <div className="fixed inset-0 bg-gradient-to-r from-[#07090d]/92 via-[#07090d]/45 to-transparent pointer-events-none" />
 
       {/* Top subtle bar */}
-      <div className="relative z-10 flex items-center justify-between px-6 py-5 sm:px-10">
+      <div className="relative z-10 flex items-center justify-between px-5 py-3 sm:px-10 sm:py-5 [@media(max-height:460px)]:py-2">
         <div className="flex items-center gap-3">
           <span
-            className="text-xl font-bold tracking-[0.14em] text-stone-100 whitespace-nowrap"
+            className="text-base sm:text-xl font-bold tracking-[0.14em] text-stone-100 whitespace-nowrap"
             style={{ fontFamily: 'var(--font-display)' }}
           >
             PROJECT APEX
@@ -66,7 +66,7 @@ export function MainMenu({ game }: MainMenuProps) {
         </div>
 
         {profile && (
-          <div className="flex items-center gap-5 text-xs sm:text-sm text-stone-300 tabular-nums font-mono">
+          <div className="flex items-center gap-3 sm:gap-5 text-xs sm:text-sm text-stone-300 tabular-nums font-mono">
             <span>LVL {profile.level}</span>
             <span className="text-stone-600" aria-hidden="true">/</span>
             <span className="text-amber-400 font-semibold">{profile.credits.toLocaleString()} CR</span>
@@ -77,27 +77,27 @@ export function MainMenu({ game }: MainMenuProps) {
       </div>
 
       {/* Left vertical navigation stack leaving right 60% unobstructed for 3D car */}
-      <div className="relative z-10 pointer-events-auto flex flex-col gap-2 px-6 pb-8 sm:px-10 sm:pb-12 max-w-md w-full">
-        <div className="mb-4">
+      <div className="relative z-10 pointer-events-auto flex flex-col gap-1.5 sm:gap-2 px-5 pb-4 sm:px-10 sm:pb-12 [@media(max-height:460px)]:pb-3 max-w-sm sm:max-w-md w-full">
+        <div className="mb-1.5 sm:mb-4 [@media(max-height:460px)]:mb-1">
           <h1
-            className="text-4xl sm:text-5xl font-bold tracking-tight text-white leading-[1.05]"
+            className="text-2xl sm:text-5xl [@media(max-height:460px)]:text-2xl font-bold tracking-tight text-white leading-[1.05]"
             style={{ fontFamily: 'var(--font-display)', textWrap: 'balance' }}
           >
             Apex City
           </h1>
-          <p className="mt-2 text-sm text-stone-300 max-w-sm">
+          <p className="mt-1 sm:mt-2 text-xs sm:text-sm text-stone-300 max-w-sm [@media(max-height:460px)]:hidden">
             Five connected regions from glass towers to coastal viaducts and alpine hairpins.
           </p>
         </div>
 
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-1.5 sm:gap-2">
           {menuActions.map((item) => {
             const Icon = item.icon;
             return (
               <button
                 key={item.label}
                 onClick={item.onClick}
-                className={`group flex items-center justify-between w-full px-4 py-3.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                className={`group flex items-center justify-between w-full px-3.5 py-2 sm:px-4 sm:py-3.5 [@media(max-height:460px)]:py-1.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
                   item.primary
                     ? 'bg-amber-500 text-neutral-950 hover:bg-amber-400'
                     : 'bg-[#0e1219]/88 text-stone-100 border border-white/10 hover:border-amber-400/60 hover:bg-[#151b26]/95'
@@ -105,7 +105,7 @@ export function MainMenu({ game }: MainMenuProps) {
               >
                 <div className="min-w-0">
                   <div
-                    className={`text-sm sm:text-base font-semibold tracking-wide whitespace-nowrap ${
+                    className={`text-xs sm:text-base font-semibold tracking-wide whitespace-nowrap ${
                       item.primary ? 'text-neutral-950' : 'text-stone-100'
                     }`}
                     style={{ fontFamily: 'var(--font-display)' }}
@@ -113,7 +113,7 @@ export function MainMenu({ game }: MainMenuProps) {
                     {item.label}
                   </div>
                   <div
-                    className={`text-xs truncate ${
+                    className={`text-[11px] sm:text-xs truncate [@media(max-height:460px)]:hidden ${
                       item.primary ? 'text-neutral-900/80' : 'text-stone-400'
                     }`}
                   >
@@ -130,8 +130,8 @@ export function MainMenu({ game }: MainMenuProps) {
           })}
         </div>
 
-        <div className="mt-3 flex items-center justify-between text-xs text-stone-400">
-          <div className="flex items-center gap-3 tabular-nums">
+        <div className="mt-1.5 sm:mt-3 flex items-center justify-between text-[11px] sm:text-xs text-stone-400">
+          <div className="flex items-center gap-2 sm:gap-3 tabular-nums">
             <Trophy className="w-3.5 h-3.5 text-amber-400/80" />
             <span>
               {Object.keys(profile?.completedRaces || {}).length} Events Cleared

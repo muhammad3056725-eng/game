@@ -14,8 +14,14 @@ export type CameraMode =
   | 'chase'
   | 'closeChase'
   | 'hood'
+  | 'bumper'
   | 'cockpit'
+  | 'dash'
+  | 'orbit'
   | 'cinematic';
+
+export type GarageCameraPreset = 'overview' | 'front' | 'rear' | 'wheels' | 'interior';
+export type GarageTheme = 'studio' | 'daylight' | 'neon' | 'cyclorama';
 
 export type HandlingMode = 'arcade' | 'sport' | 'simulation';
 
@@ -46,7 +52,7 @@ export type VehicleCategory =
   | 'European'
   | 'Rally';
 
-export type PaintFinish = 'metallic' | 'matte' | 'gloss' | 'satin';
+export type PaintFinish = 'metallic' | 'matte' | 'gloss' | 'satin' | 'pearl';
 
 export type RaceType =
   | 'sprint'
@@ -73,11 +79,18 @@ export interface UpgradeLevels {
 export interface VehicleCustomization {
   paintColor: string;
   paintFinish: PaintFinish;
+  stripeColor: string | null;
+  caliperColor: string;
   rimStyle: number; // 0..3
   rimColor: string;
   spoilerStyle: number; // 0..3 (0 = stock/none)
   bodyKit: number; // 0..2 (0 = stock, 1 = street, 2 = aero)
+  exhaustStyle: number; // 0..2 (0 = dual, 1 = quad, 2 = center ti)
   windowTint: number; // 0..0.9
+  interiorColor: string;
+  interiorAccent: string;
+  rideHeight: number; // -0.06..0.06 meters
+  camberDeg: number; // 0..8 degrees
   upgrades: UpgradeLevels;
 }
 
@@ -101,6 +114,7 @@ export interface AudioSettings {
 
 export interface GameSettings {
   quality: QualityProfile;
+  autoQuality?: boolean;
   handling: HandlingMode;
   timeOfDay: TimeOfDayPreset;
   dynamicTime: boolean;
@@ -195,6 +209,8 @@ export interface HUDSnapshot {
   throttle: number;
   brake: number;
   handbrake: boolean;
+  nitro: number;
+  nitroActive: boolean;
   driftAngleDeg: number;
   region: RegionId;
   regionLabel: string;
@@ -209,9 +225,22 @@ export interface HUDSnapshot {
   playerYaw: number;
   minimapEntities: MinimapEntity[];
   fps: number;
+  frameTimeMs: number;
   drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  jsHeapMb: number | null;
   physicsMs: number;
   audioUnlocked: boolean;
+  takedownLabel: string | null;
+  takedownCount: number;
+}
+
+export interface UnlockedVehicleParts {
+  spoilers: number[];
+  bodyKits: number[];
+  rimStyles: number[];
 }
 
 export interface PlayerProfile {
@@ -222,6 +251,7 @@ export interface PlayerProfile {
   activeVehicleId: string;
   ownedVehicles: string[];
   customizations: Record<string, VehicleCustomization>;
+  unlockedParts?: Record<string, UnlockedVehicleParts>;
   completedRaces: Record<string, { bestTimeMs: number; bestPosition: number; wins: number }>;
   bestDriftScores: Record<string, number>;
   discoveredRegions: RegionId[];

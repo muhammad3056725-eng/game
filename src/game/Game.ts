@@ -1176,8 +1176,8 @@ export class ProjectApexGame {
         this.playerBody,
         this.physics,
         timeCfg.nightFactor,
-        this.races.active,
-        this.races.currentEvent?.type !== 'timeTrial' && this.races.currentEvent?.type !== 'drag'
+        false,
+        !this.races.active // police only in free roam, never interfere with races
       );
       if (policeRes.maxImpact > 1.5) {
         this.cameraMgr.addImpactShake(Math.min(0.38, policeRes.maxImpact * 0.028));

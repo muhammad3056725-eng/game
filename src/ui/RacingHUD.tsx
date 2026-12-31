@@ -102,38 +102,45 @@ export function RacingHUD({ game }: RacingHUDProps) {
     for (const e of hud.minimapEntities) {
       const ex = (e.x - hud.playerX) * scale;
       const ez = (e.z - hud.playerZ) * scale;
-      if (Math.hypot(ex, ez) > cx - 4) continue;
+      const eDist = Math.hypot(ex, ez);
+      const eScale = e.kind === 'checkpoint' && eDist > cx - 8 ? (cx - 8) / Math.max(1,eDist) : 1;
+      const px2 = ex * eScale, pz2 = ez * eScale;
+      if (e.kind !== 'checkpoint' && eDist > cx - 4) continue;
 
       if (e.kind === 'traffic') {
         ctx.fillStyle = 'rgba(148,163,184,0.75)';
-        ctx.fillRect(ex - 1.5, ez - 1.5, 3, 3);
+        ctx.fillRect(px2 - 1.5, pz2 - 1.5, 3, 3);
       } else if (e.kind === 'opponent') {
         ctx.fillStyle = '#38bdf8';
         ctx.beginPath();
-        ctx.arc(ex, ez, 3.2, 0, Math.PI * 2);
+        ctx.arc(px2, pz2, 3.2, 0, Math.PI * 2);
         ctx.fill();
       } else if (e.kind === 'police') {
         ctx.fillStyle = '#ef4444';
         ctx.beginPath();
-        ctx.arc(ex, ez, 3.6, 0, Math.PI * 2);
+        ctx.arc(px2, pz2, 3.6, 0, Math.PI * 2);
         ctx.fill();
       } else if (e.kind === 'garage') {
         ctx.fillStyle = '#06b6d4';
-        ctx.fillRect(ex - 3, ez - 3, 6, 6);
+        ctx.fillRect(px2 - 3, pz2 - 3, 6, 6);
       } else if (e.kind === 'event') {
         ctx.fillStyle = '#f59e0b';
         ctx.beginPath();
-        ctx.arc(ex, ez, 3.5, 0, Math.PI * 2);
+        ctx.arc(px2, pz2, 3.5, 0, Math.PI * 2);
         ctx.fill();
       } else if (e.kind === 'checkpoint') {
         ctx.strokeStyle = '#facc15';
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(ex, ez, 5.2, 0, Math.PI * 2);
+        ctx.arc(px2, pz2, 5.2, 0, Math.PI * 2);
         ctx.stroke();
       }
     }
     ctx.restore();
+    // North indicator (map rotates, north moves)
+    const nAng = hud.playerYaw - Math.PI;
+    ctx.fillStyle = '#e7e5e4'; ctx.font = 'bold 9px sans-serif'; ctx.textAlign='center';
+    ctx.fillText('N', cx + Math.sin(nAng)*(cx-9), cy - Math.cos(nAng)*(cy-9) + 3);
 
     // Player chevron arrow pointing UP at center
     ctx.fillStyle = '#f59e0b';

@@ -66,12 +66,12 @@ export function MainMenu({ game }: MainMenuProps) {
         </div>
 
         {profile && (
-          <div className="flex items-center gap-2 sm:gap-5 text-xs sm:text-sm text-stone-300 tabular-nums font-mono shrink-0">
+          <div className="flex items-center gap-2 sm:gap-5 text-xs sm:text-sm text-stone-300 tabular-nums font-mono min-w-0 max-w-[55vw] justify-end" style={{paddingRight:"env(safe-area-inset-right)"}}>
             <span className="hidden min-[380px]:inline">LVL {profile.level}</span>
             <span className="hidden min-[380px]:inline text-stone-600" aria-hidden="true">/</span>
             <span className="text-amber-400 font-semibold">{profile.credits.toLocaleString()} CR</span>
             <span className="hidden sm:inline text-stone-600" aria-hidden="true">/</span>
-            <span className="hidden sm:inline text-stone-300">{activeSpec.name}</span>
+            <span className="hidden sm:inline text-stone-300 truncate max-w-[22vw]">{activeSpec.name}</span>
           </div>
         )}
       </div>

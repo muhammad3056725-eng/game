@@ -72,7 +72,7 @@ export function GameShell() {
 
       {/* Loading screen */}
       {screen === 'loading' && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#090b0f] p-6">
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#090b0f] p-6" onPointerDown={(e)=>e.stopPropagation()} onTouchStart={(e)=>e.stopPropagation()}>
           <div
             className="text-4xl sm:text-5xl font-bold tracking-[0.16em] text-white"
             style={{ fontFamily: 'var(--font-display)' }}
@@ -88,6 +88,7 @@ export function GameShell() {
           <div className="mt-2.5 text-xs text-stone-400 font-mono tabular-nums text-center">
             {loadingStage} · {Math.min(100, Math.max(0, Math.round(loadingProgress)))}%
           </div>
+          {loadingStage === 'Startup error' && (<button className="mt-4 bg-amber-500 text-neutral-950 px-4 py-2 text-sm font-semibold" onClick={()=>window.location.reload()}>Reload</button>)}
         </div>
       )}
 

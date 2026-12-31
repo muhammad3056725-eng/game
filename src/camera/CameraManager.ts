@@ -39,7 +39,7 @@ export class CameraManager {
   private cinematicTime = 0;
 
   constructor(aspect: number) {
-    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.25, 3200);
+    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.5, 2600);
   }
 
   public setAspect(width: number, height: number): void {
@@ -163,7 +163,7 @@ export class CameraManager {
   ): void {
     dt = Number.isFinite(dt) ? Math.min(0.16, Math.max(0.001, dt)) : 1 / 60;
     const inside = this.isInteriorMode();
-    this.setNearPlane(inside ? 0.07 : 0.25);
+    this.setNearPlane(inside ? 0.07 : 0.5); this.camera.far = inside ? 1200 : 2600; this.camera.updateProjectionMatrix();
 
     const px = pose ? pose.x : body.x;
     const py = pose ? pose.y : body.y;

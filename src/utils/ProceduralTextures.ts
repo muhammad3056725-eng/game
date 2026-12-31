@@ -51,6 +51,7 @@ function configure(
   repeatY = 1
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = 8; tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;

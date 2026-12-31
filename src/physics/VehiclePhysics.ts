@@ -313,7 +313,8 @@ export class VehiclePhysicsBody {
       }
 
       if (this.gear >= 1 && this.shiftCooldown <= 0) {
-        if (this.rpm > spec.maxRpm * 0.91 && this.gear < topGear && this.throttleApplied > 0.2) {
+        const predictedRpm = (Math.abs(this.forwardSpeed) / (2*Math.PI*spec.wheelRadius)) * gears[clamp(this.gear-1,0,topGear-1)] * spec.finalDrive * 60;
+        if (Math.max(this.rpm, predictedRpm) > spec.maxRpm * 0.84 && this.gear < topGear && this.throttleApplied > 0.2) {
           this.gear++;
           this.shiftCooldown = 0.26;
           this.justShifted = true;

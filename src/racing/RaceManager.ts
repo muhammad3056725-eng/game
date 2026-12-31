@@ -56,6 +56,7 @@ export class RaceManager {
     this.driftScore = 0;
     this.currentDrift = 0;
     this.wrongWay = false;
+    this.lastDistance = event.waypoints[1] ? Math.hypot(event.waypoints[1].x-event.waypoints[0].x, event.waypoints[1].z-event.waypoints[0].z) : 0;
 
     const w0 = event.waypoints[0];
     const w1 = event.waypoints[1] || w0;
@@ -264,6 +265,7 @@ export class RaceManager {
     // Wrong way detection & checkpoint check
     const target = this.checkpoints.getCurrentTarget();
     if (target) {
+      if (!isRacing) this.lastDistance = Math.hypot(playerBody.x-target.x, playerBody.z-target.z);
       const toWpYaw = Math.atan2(target.x - playerBody.x, target.z - playerBody.z);
       this.wrongWay = isRacing && playerBody.speedKmh > 18 && Math.abs(normalizeAngle(toWpYaw - playerBody.yaw)) > 2.2;
     }

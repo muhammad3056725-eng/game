@@ -27,7 +27,7 @@ export class CheckpointSystem {
     const bannerMat = new THREE.MeshBasicMaterial({
       color: 0xf59e0b,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.55,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -40,8 +40,8 @@ export class CheckpointSystem {
     const topBar = new THREE.Mesh(new THREE.BoxGeometry(19.6, 0.85, 0.65), postMat);
     topBar.position.set(0, 11, 0);
 
-    const curtain = new THREE.Mesh(new THREE.PlaneGeometry(18.5, 10.5), bannerMat);
-    curtain.position.set(0, 5.25, 0);
+    const curtain = new THREE.Mesh(new THREE.PlaneGeometry(18.5, 1.7), bannerMat);
+    curtain.position.set(0, 10.05, 0); // top banner only: road/cars stay visible
 
     this.gateMesh.add(leftPost, rightPost, topBar, curtain);
 
@@ -130,7 +130,8 @@ export class CheckpointSystem {
         this.currentIndex++;
       }
       this.positionGate();
-      return { passed: true, finished: false, distance: dist };
+      const next = this.getCurrentTarget();
+      return { passed: true, finished: false, distance: next ? Math.hypot(x-next.x,z-next.z) : 0 };
     }
     return { passed: false, finished: false, distance: dist };
   }

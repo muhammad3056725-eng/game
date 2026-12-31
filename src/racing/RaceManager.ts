@@ -71,9 +71,21 @@ export class RaceManager {
     const pz = w0.z - fwdZ * (playerRow * 7.5) + rightZ * (event.opponents > 0 ? 2.4 : 0);
     playerBody.reset(px, this.terrain.getHeightAt(px, pz), pz, startYaw);
 
+    const opponentRosterIds = [
+      'kuroki-r34',
+      'akuma-apex',
+      'blitzkrieg-m4',
+      'banshee-hellhound',
+      'veloce-stradale',
+      'diablo-countach',
+      'rallye-quattro',
+      'stallion-gt69',
+    ];
+
     // Spawn AI opponents on staggered grid
     for (let i = 0; i < event.opponents; i++) {
-      const spec = VEHICLE_REGISTRY[(i + 1) % VEHICLE_REGISTRY.length];
+      const targetId = opponentRosterIds[i % opponentRosterIds.length];
+      const spec = VEHICLE_REGISTRY.find((v) => v.id === targetId) || VEHICLE_REGISTRY[i % VEHICLE_REGISTRY.length];
       const custom = createDefaultCustomization(AI_COLORS[i % AI_COLORS.length]);
       custom.spoilerStyle = i % 2 === 0 ? 2 : 1;
       const eff = computeEffectiveSpec(spec, custom.upgrades);
@@ -168,10 +180,27 @@ export class RaceManager {
       this.currentDrift = 0;
     }
 
-    // Update AI opponents
+    // Update AI opponents with gentle wheel-to-wheel competitive pacing
     const isLoop = event.type === 'circuit' || event.type === 'drift' || event.type === 'timeTrial';
+    const playerRemMeters = isRacing
+      ? this.computeRemainingDistanceMeters(
+          playerBody.x,
+          playerBody.z,
+          this.checkpoints.currentIndex,
+          this.checkpoints.currentLap
+        )
+      : 0;
     for (const op of this.opponents) {
       if (isRacing) {
+        const opRemMeters = this.computeRemainingDistanceMeters(
+          op.body.x,
+          op.body.z,
+          op.ai.waypointIndex,
+          op.ai.lap
+        );
+        // Positive delta = AI is further from finish (behind player) -> mild catch-up; negative -> mild ease
+        const gapMeters = opRemMeters - playerRemMeters;
+        const paceMul = 1.0 + Math.max(-0.07, Math.min(0.085, gapMeters * 0.00045));
         const aiInput = op.ai.computeInput(
           op.body,
           event.waypoints,
@@ -179,7 +208,8 @@ export class RaceManager {
           event.laps,
           this.elapsedMs,
           dt,
-          op.laneOffset
+          op.laneOffset,
+          paceMul
         );
         physics.stepVehicle(op.body, dt, aiInput, 'arcade', weatherGripMul, false, op.ai.finished);
         const impact = physics.resolveVehiclePair(playerBody, op.body);

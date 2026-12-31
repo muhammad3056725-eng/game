@@ -235,6 +235,12 @@ export interface HUDSnapshot {
   audioUnlocked: boolean;
   takedownLabel: string | null;
   takedownCount: number;
+  driftCombo: number;
+  liveDriftPoints: number;
+  slipstreamActive: boolean;
+  airTimeSec: number;
+  stuntLabel: string | null;
+  launchReadyPct: number;
 }
 
 export interface UnlockedVehicleParts {

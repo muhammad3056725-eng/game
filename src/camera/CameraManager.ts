@@ -39,7 +39,7 @@ export class CameraManager {
   private cinematicTime = 0;
 
   constructor(aspect: number) {
-    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.25, 1800);
+    this.camera = new THREE.PerspectiveCamera(62, aspect, 0.25, 3200);
   }
 
   public setAspect(width: number, height: number): void {
@@ -125,17 +125,21 @@ export class CameraManager {
 
   public addGarageOrbitDelta(dx: number, dy: number): void {
     if (this.garagePreset === 'interior') {
-      this.targetGarageAngle = Math.max(-1.05, Math.min(1.05, this.targetGarageAngle - dx * 0.006));
-      this.targetGaragePitch = Math.max(-0.42, Math.min(0.32, this.targetGaragePitch + dy * 0.005));
+      this.targetGarageAngle = Math.max(-1.05, Math.min(1.05, this.targetGarageAngle - dx * 0.0045));
+      this.targetGaragePitch = Math.max(-0.42, Math.min(0.32, this.targetGaragePitch + dy * 0.004));
     } else {
-      this.targetGarageAngle -= dx * 0.008;
-      this.targetGaragePitch = Math.max(0.06, Math.min(0.85, this.targetGaragePitch + dy * 0.006));
+      this.targetGarageAngle -= dx * 0.0055;
+      this.targetGaragePitch = Math.max(0.06, Math.min(0.85, this.targetGaragePitch + dy * 0.0045));
     }
   }
 
   public addDrivingOrbitDelta(dx: number, dy: number): void {
-    this.drivingOrbitYaw -= dx * 0.008;
-    this.drivingOrbitPitch = Math.max(0.08, Math.min(0.75, this.drivingOrbitPitch + dy * 0.006));
+    this.drivingOrbitYaw -= dx * 0.005;
+    this.drivingOrbitPitch = Math.max(0.08, Math.min(0.75, this.drivingOrbitPitch + dy * 0.004));
+  }
+
+  public addImpactShake(intensity: number): void {
+    this.chase.addImpactShake(intensity);
   }
 
   private setNearPlane(near: number): void {

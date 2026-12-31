@@ -93,6 +93,12 @@ const initialHud: HUDSnapshot = {
   audioUnlocked: false,
   takedownLabel: null,
   takedownCount: 0,
+  driftCombo: 1,
+  liveDriftPoints: 0,
+  slipstreamActive: false,
+  airTimeSec: 0,
+  stuntLabel: null,
+  launchReadyPct: 0,
 };
 
 let toastSeq = 0;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { StaticMeshBatcher } from '../utils/StaticMeshMerger';
+import { MapModelCatalog } from './GltfMapLoader';
 import { RoadNetwork } from './RoadNetwork';
 import { WorldMaterials } from './WorldChunk';
 
@@ -94,10 +95,17 @@ export function queryRampAt(
 export function buildDowntownRouteDetail(
   parent: THREE.Group,
   roads: RoadNetwork,
-  materials: WorldMaterials
-): { padMeshes: THREE.Mesh[]; lampBulbs: THREE.MeshStandardMaterial } {
+  materials: WorldMaterials,
+  catalog?: MapModelCatalog | null
+): {
+  padMeshes: THREE.Mesh[];
+  lampBulbs: THREE.MeshStandardMaterial;
+  upgradeTrees: (cat: MapModelCatalog) => void;
+} {
   const group = new THREE.Group();
   group.name = 'DowntownRouteDetail';
+  const dtTreeGroup = new THREE.Group();
+  dtTreeGroup.name = 'DowntownTrees';
   const batcher = new StaticMeshBatcher();
   const padMeshes: THREE.Mesh[] = [];
 
@@ -172,6 +180,7 @@ export function buildDowntownRouteDetail(
   const planterMats: THREE.Matrix4[] = [];
   const dtTrunkMats: THREE.Matrix4[] = [];
   const dtCanopyMats: THREE.Matrix4[] = [];
+  const dtGlbTreeMats: THREE.Matrix4[] = [];
   const dummy = new THREE.Object3D();
 
   // Helper to bake a local offset inside a rotated parent frame
@@ -256,7 +265,16 @@ export function buildDowntownRouteDetail(
           dummy.updateMatrix();
           planterMats.push(dummy.matrix.clone());
 
+          dummy.position.set(px, 0.35, pz);
+          dummy.rotation.set(0, yaw + i * 1.1, 0);
+          const treeSc = 0.72 + (i % 2) * 0.12;
+          dummy.scale.set(treeSc, treeSc * 1.05, treeSc);
+          dummy.updateMatrix();
+          dtGlbTreeMats.push(dummy.matrix.clone());
+
           dummy.position.set(px, 1.9, pz);
+          dummy.rotation.set(0, yaw, 0);
+          dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
           dtTrunkMats.push(dummy.matrix.clone());
 
@@ -330,19 +348,41 @@ export function buildDowntownRouteDetail(
 
   if (planterMats.length > 0) {
     const pInst = new THREE.InstancedMesh(planterGeo, materials.concrete, planterMats.length);
-    const tInst = new THREE.InstancedMesh(dtTrunkGeo, materials.trunk, dtTrunkMats.length);
-    const cInst = new THREE.InstancedMesh(dtCanopyGeo, materials.foliage, dtCanopyMats.length);
-    const leafTint = new THREE.Color(0x3f7036);
     for (let i = 0; i < planterMats.length; i++) {
       pInst.setMatrixAt(i, planterMats[i]);
-      tInst.setMatrixAt(i, dtTrunkMats[i]);
-      cInst.setMatrixAt(i, dtCanopyMats[i]);
-      cInst.setColorAt(i, leafTint);
     }
     pInst.computeBoundingSphere();
-    tInst.computeBoundingSphere();
-    cInst.computeBoundingSphere();
-    group.add(pInst, tInst, cInst);
+    group.add(pInst);
+
+    const populateTrees = (cat?: MapModelCatalog | null) => {
+      while (dtTreeGroup.children.length > 0) {
+        dtTreeGroup.remove(dtTreeGroup.children[0]);
+      }
+      if (cat && cat.deciduousTree.length > 0) {
+        for (const part of cat.deciduousTree) {
+          const inst = new THREE.InstancedMesh(part.geometry, part.material, dtGlbTreeMats.length);
+          for (let i = 0; i < dtGlbTreeMats.length; i++) {
+            inst.setMatrixAt(i, dtGlbTreeMats[i]);
+          }
+          inst.computeBoundingSphere();
+          dtTreeGroup.add(inst);
+        }
+      } else {
+        const tInst = new THREE.InstancedMesh(dtTrunkGeo, materials.trunk, dtTrunkMats.length);
+        const cInst = new THREE.InstancedMesh(dtCanopyGeo, materials.foliage, dtCanopyMats.length);
+        const leafTint = new THREE.Color(0x3f7036);
+        for (let i = 0; i < planterMats.length; i++) {
+          tInst.setMatrixAt(i, dtTrunkMats[i]);
+          cInst.setMatrixAt(i, dtCanopyMats[i]);
+          cInst.setColorAt(i, leafTint);
+        }
+        tInst.computeBoundingSphere();
+        cInst.computeBoundingSphere();
+        dtTreeGroup.add(tInst, cInst);
+      }
+    };
+    populateTrees(catalog);
+    group.add(dtTreeGroup);
   }
 
   // 2. Hero Start/Finish Steel Truss Gantry Arch at DT_S (0, 0, 120)
@@ -476,5 +516,19 @@ export function buildDowntownRouteDetail(
   }
 
   parent.add(group);
-  return { padMeshes, lampBulbs: dtLampBulbMat };
+  const upgradeTrees = (cat: MapModelCatalog) => {
+    if (planterMats.length === 0 || cat.deciduousTree.length === 0) return;
+    while (dtTreeGroup.children.length > 0) {
+      dtTreeGroup.remove(dtTreeGroup.children[0]);
+    }
+    for (const part of cat.deciduousTree) {
+      const inst = new THREE.InstancedMesh(part.geometry, part.material, dtGlbTreeMats.length);
+      for (let i = 0; i < dtGlbTreeMats.length; i++) {
+        inst.setMatrixAt(i, dtGlbTreeMats[i]);
+      }
+      inst.computeBoundingSphere();
+      dtTreeGroup.add(inst);
+    }
+  };
+  return { padMeshes, lampBulbs: dtLampBulbMat, upgradeTrees };
 }

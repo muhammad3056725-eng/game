@@ -1,5 +1,10 @@
 import { GameSettings, PlayerProfile } from '../game/types';
-import { DEFAULT_ACTIVE_VEHICLE_ID, getVehicleDefaultCustom, VEHICLE_REGISTRY } from '../vehicles/VehicleRegistry';
+import {
+  DEFAULT_ACTIVE_VEHICLE_ID,
+  getVehicleDefaultCustom,
+  STARTER_VEHICLE_IDS,
+  VEHICLE_REGISTRY,
+} from '../vehicles/VehicleRegistry';
 
 export const SAVE_VERSION = 1;
 
@@ -27,19 +32,26 @@ export function createDefaultSettings(): GameSettings {
 }
 
 export function createDefaultProfile(): PlayerProfile {
+  const starterCustomizations: PlayerProfile['customizations'] = {};
+  const starterUnlockedParts: NonNullable<PlayerProfile['unlockedParts']> = {};
+  for (const vid of STARTER_VEHICLE_IDS) {
+    const defCustom = getVehicleDefaultCustom(vid);
+    starterCustomizations[vid] = defCustom;
+    starterUnlockedParts[vid] = {
+      spoilers: [0, defCustom.spoilerStyle],
+      bodyKits: [0, defCustom.bodyKit],
+      rimStyles: [0, defCustom.rimStyle],
+    };
+  }
   return {
     version: SAVE_VERSION,
     credits: 35000,
     xp: 0,
     level: 1,
     activeVehicleId: DEFAULT_ACTIVE_VEHICLE_ID,
-    ownedVehicles: [DEFAULT_ACTIVE_VEHICLE_ID],
-    customizations: {
-      [DEFAULT_ACTIVE_VEHICLE_ID]: getVehicleDefaultCustom(DEFAULT_ACTIVE_VEHICLE_ID),
-    },
-    unlockedParts: {
-      [DEFAULT_ACTIVE_VEHICLE_ID]: { spoilers: [0], bodyKits: [0], rimStyles: [0] },
-    },
+    ownedVehicles: [...STARTER_VEHICLE_IDS],
+    customizations: starterCustomizations,
+    unlockedParts: starterUnlockedParts,
     completedRaces: {},
     bestDriftScores: {},
     discoveredRegions: ['downtown'],
@@ -58,9 +70,11 @@ export function validateAndMigrateProfile(raw: unknown): PlayerProfile {
   const rawOwned = Array.isArray(r.ownedVehicles)
     ? r.ownedVehicles.filter((x): x is string => typeof x === 'string' && validIds.has(x))
     : [];
-  const owned = rawOwned.length > 0
-    ? (rawOwned.includes(DEFAULT_ACTIVE_VEHICLE_ID) ? rawOwned : [DEFAULT_ACTIVE_VEHICLE_ID, ...rawOwned])
-    : def.ownedVehicles;
+  const ownedSet = new Set<string>(rawOwned);
+  for (const sid of STARTER_VEHICLE_IDS) {
+    ownedSet.add(sid);
+  }
+  const owned = Array.from(ownedSet);
 
   const activeId = typeof r.activeVehicleId === 'string' && owned.includes(r.activeVehicleId)
     ? r.activeVehicleId

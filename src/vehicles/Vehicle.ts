@@ -14,6 +14,11 @@ export interface VehicleDetailMaps {
   carbonFiberBump: THREE.CanvasTexture;
   brakeRotorMap: THREE.CanvasTexture;
   lightGlowSprite: THREE.CanvasTexture;
+  metallicFlakeBump?: THREE.CanvasTexture;
+  hexGrilleMap?: THREE.CanvasTexture;
+  hexGrilleBump?: THREE.CanvasTexture;
+  headlightLensMap?: THREE.CanvasTexture;
+  taillightLensMap?: THREE.CanvasTexture;
 }
 
 export interface WheelVisual {
@@ -136,6 +141,7 @@ export class VehicleMesh {
   private readonly usesGltf: boolean;
   private disposed = false;
   private nitroFlames: THREE.Mesh[] = [];
+  public readonly readyPromise: Promise<void>;
 
   constructor(
     spec: BaseVehicleSpec,
@@ -151,21 +157,23 @@ export class VehicleMesh {
 
     this.root = new THREE.Group();
 
-    // Clearcoat physical shader on player / garage showcase cars (fast FPS in traffic!)
+    // Clearcoat physical shader with micro-metallic flake bump on player / garage showcase cars
     this.bodyPaintMat = this.isHero
       ? new THREE.MeshPhysicalMaterial({
           color: new THREE.Color(customization.paintColor),
-          metalness: 0.55,
-          roughness: 0.16,
+          bumpMap: this.detailMaps?.metallicFlakeBump,
+          bumpScale: 0.0018,
+          metalness: 0.56,
+          roughness: 0.14,
           clearcoat: 1.0,
-          clearcoatRoughness: 0.05,
-          envMapIntensity: 1.45,
+          clearcoatRoughness: 0.04,
+          envMapIntensity: 1.55,
         })
       : new THREE.MeshStandardMaterial({
           color: new THREE.Color(customization.paintColor),
           metalness: 0.52,
-          roughness: 0.28,
-          envMapIntensity: 1.1,
+          roughness: 0.26,
+          envMapIntensity: 1.15,
         });
 
     this.glassMat = this.isHero
@@ -268,7 +276,7 @@ export class VehicleMesh {
     ];
 
     if (this.usesGltf && spec.modelUrl) {
-      instantiateGltfCar(
+      this.readyPromise = instantiateGltfCar(
         spec.modelUrl,
         spec,
         customization.paintColor,
@@ -297,7 +305,8 @@ export class VehicleMesh {
             this.carbonMat,
             this.chromeMat,
             castShadow,
-            this.isHero
+            this.isHero,
+            this.detailMaps
           );
           this.bodyGroup.add(fallbackShell.bodyGroup);
           this.hoodMesh = fallbackShell.hoodMesh;
@@ -308,6 +317,7 @@ export class VehicleMesh {
           this.taillightMats = fallbackShell.taillightMats;
         });
     } else {
+      this.readyPromise = Promise.resolve();
       const shell = buildRealCarShell(
         spec,
         this.bodyPaintMat,
@@ -316,7 +326,8 @@ export class VehicleMesh {
         this.carbonMat,
         this.chromeMat,
         castShadow,
-        this.isHero
+        this.isHero,
+        this.detailMaps
       );
       this.bodyGroup.add(shell.bodyGroup);
       this.hoodMesh = shell.hoodMesh;
@@ -635,6 +646,9 @@ export class VehicleMesh {
       if (this.gltfCar) {
         for (const gm of this.gltfCar.glassMaterials) {
           gm.opacity = op;
+        }
+        for (const node of this.gltfCar.interiorNodes) {
+          node.visible = active;
         }
       }
     }

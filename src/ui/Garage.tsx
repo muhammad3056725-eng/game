@@ -9,13 +9,18 @@ import {
   Sun,
   Wrench,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ProjectApexGame } from '../game/Game';
 import { useApexStore } from '../game/store';
 import { GarageCameraPreset, GarageTheme, PaintFinish, UpgradeLevels } from '../game/types';
 import { COSMETIC_PRICES, getUpgradeCost } from '../progression/Economy';
 import { computeEffectiveSpec } from '../vehicles/VehicleConfig';
-import { getVehicleDefaultCustom, getVehicleSpec, VEHICLE_REGISTRY } from '../vehicles/VehicleRegistry';
+import {
+  getVehicleDefaultCustom,
+  getVehicleSpec,
+  VEHICLE_CLASS_TABS,
+  VEHICLE_REGISTRY,
+} from '../vehicles/VehicleRegistry';
 
 interface GarageProps {
   game: ProjectApexGame;
@@ -52,13 +57,19 @@ export function Garage({ game }: GarageProps) {
   const [lightsOn, setLightsOn] = useState(game.garageLightsOn);
   const [brakesOn, setBrakesOn] = useState(game.garageBrakesOn);
   const [spinOn, setSpinOn] = useState(game.garageSpin);
+  const [tierFilter, setTierFilter] = useState<number>(() => getVehicleSpec(selectedId).tier);
   const dragging = useRef(false);
   const lastX = useRef(0);
   const lastY = useRef(0);
 
+  useEffect(() => {
+    setTierFilter(getVehicleSpec(selectedId).tier);
+  }, [selectedId]);
+
   if (!profile) return null;
 
   const spec = getVehicleSpec(selectedId);
+  const tierVehicles = VEHICLE_REGISTRY.filter((v) => v.tier === tierFilter);
   const owned = profile.ownedVehicles.includes(selectedId);
   const custom = profile.customizations[selectedId] || getVehicleDefaultCustom(selectedId);
   const currentStats = computeEffectiveSpec(spec, custom.upgrades).computedStats;
@@ -299,32 +310,58 @@ export function Garage({ game }: GarageProps) {
                     ))}
                   </div>
 
-                  {/* Quick vehicle switcher */}
-                  <div className="flex items-center gap-1 overflow-x-auto max-w-full">
-                    {VEHICLE_REGISTRY.map((v) => {
-                      const isSel = v.id === selectedId;
-                      const isOwned = profile.ownedVehicles.includes(v.id);
-                      return (
+                  {/* Class-organized quick vehicle switcher */}
+                  <div className="flex flex-col items-end gap-1 max-w-full">
+                    <div className="flex items-center gap-1 overflow-x-auto max-w-full">
+                      {VEHICLE_CLASS_TABS.map((ct) => (
                         <button
-                          key={v.id}
+                          key={ct.tier}
                           onClick={() => {
-                            game.rebuildGarageVehicle(v.id);
-                            if (camPreset === 'interior') {
-                              game.setGarageCameraPreset('interior');
+                            setTierFilter(ct.tier);
+                            const first = VEHICLE_REGISTRY.find((v) => v.tier === ct.tier);
+                            if (first) {
+                              game.rebuildGarageVehicle(first.id);
+                              if (camPreset === 'interior') {
+                                game.setGarageCameraPreset('interior');
+                              }
                             }
                           }}
-                          className={`px-2 py-1 text-[11px] font-medium border cursor-pointer whitespace-nowrap ${
-                            isSel
-                              ? 'border-amber-400 text-amber-300 bg-amber-500/12'
-                              : isOwned
-                              ? 'border-white/15 text-stone-200 hover:border-white/35'
-                              : 'border-white/8 text-stone-500 hover:text-stone-300'
+                          className={`px-2 py-0.5 text-[10px] font-semibold cursor-pointer whitespace-nowrap border ${
+                            tierFilter === ct.tier
+                              ? 'bg-amber-500 text-neutral-950 border-amber-400'
+                              : 'bg-white/5 text-stone-300 border-white/10 hover:text-white'
                           }`}
                         >
-                          {v.name.split(' ')[0]}
+                          {ct.label}
                         </button>
-                      );
-                    })}
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1 overflow-x-auto max-w-full">
+                      {tierVehicles.map((v) => {
+                        const isSel = v.id === selectedId;
+                        const isOwned = profile.ownedVehicles.includes(v.id);
+                        return (
+                          <button
+                            key={v.id}
+                            onClick={() => {
+                              game.rebuildGarageVehicle(v.id);
+                              if (camPreset === 'interior') {
+                                game.setGarageCameraPreset('interior');
+                              }
+                            }}
+                            className={`px-2 py-1 text-[11px] font-medium border cursor-pointer whitespace-nowrap ${
+                              isSel
+                                ? 'border-amber-400 text-amber-300 bg-amber-500/12'
+                                : isOwned
+                                ? 'border-white/15 text-stone-200 hover:border-white/35'
+                                : 'border-white/8 text-stone-500 hover:text-stone-300'
+                            }`}
+                          >
+                            {v.name}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
 

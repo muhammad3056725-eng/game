@@ -91,8 +91,9 @@ export class InputManager {
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.touch.brake) brake = 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer += 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer -= 1;
-    if (this.touch.left) steer += clamp(touchSensitivity, 0.5, 1.5);
-    if (this.touch.right) steer -= clamp(touchSensitivity, 0.5, 1.5);
+    const touchSteerGain = clamp(touchSensitivity, 0.5, 1.4) * 0.82;
+    if (this.touch.left) steer += touchSteerGain;
+    if (this.touch.right) steer -= touchSteerGain;
     if (this.keys.has('Space') || this.touch.handbrake) handbrake = true;
     if (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('KeyN') || this.touch.nitro) nitro = true;
 

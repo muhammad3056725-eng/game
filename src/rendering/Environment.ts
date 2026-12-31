@@ -8,7 +8,7 @@ export class EnvironmentSky {
   private readonly skyMaterial: THREE.ShaderMaterial;
   private readonly waterMaterial: THREE.MeshStandardMaterial;
   private readonly waterBumpTex: THREE.CanvasTexture | null;
-  private readonly vistaMaterial: THREE.MeshStandardMaterial;
+  private readonly vistaMaterial: THREE.MeshLambertMaterial;
   private readonly _topCol = new THREE.Color();
   private readonly _horCol = new THREE.Color();
   private readonly _overcastTop = new THREE.Color(0x2a313c);
@@ -17,7 +17,7 @@ export class EnvironmentSky {
   constructor(scene: THREE.Scene, waterNormalMap?: THREE.CanvasTexture) {
     this.waterBumpTex = waterNormalMap || null;
 
-    const skyGeo = new THREE.SphereGeometry(1600, 24, 16);
+    const skyGeo = new THREE.SphereGeometry(3200, 24, 16);
     this.skyMaterial = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -63,14 +63,14 @@ export class EnvironmentSky {
     this.skyMesh = new THREE.Mesh(skyGeo, this.skyMaterial);
     scene.add(this.skyMesh);
 
-    // Distant Strada-style alpine mountain silhouette ring enclosing the world horizon
+    // Distant alpine mountain silhouette ring enclosing the 3.2km open world horizon
     const ringSegs = 96;
-    const radius = 1040;
-    const ringGeo = new THREE.CylinderGeometry(radius, radius + 120, 190, ringSegs, 3, true);
+    const radius = 2150;
+    const ringGeo = new THREE.CylinderGeometry(radius, radius + 240, 340, ringSegs, 3, true);
     const rPos = ringGeo.attributes.position as THREE.BufferAttribute;
     const rCols = new Float32Array(rPos.count * 3);
     const cLow = new THREE.Color(0x3a4754);
-    const cPeak = new THREE.Color(0x9da8b5);
+    const cPeak = new THREE.Color(0xa6b2bf);
     const cTmp = new THREE.Color();
     for (let i = 0; i < rPos.count; i++) {
       const vx = rPos.getX(i);
@@ -86,11 +86,11 @@ export class EnvironmentSky {
           0.55) *
         (1.0 - oceanGap * 0.78);
       if (vy > 0) {
-        const peakH = Math.max(6, ridge * (vy > 40 ? 185 : 95));
+        const peakH = Math.max(10, ridge * (vy > 60 ? 310 : 165));
         rPos.setY(i, peakH);
-        cTmp.copy(cLow).lerp(cPeak, Math.min(1, peakH / 165));
+        cTmp.copy(cLow).lerp(cPeak, Math.min(1, peakH / 260));
       } else {
-        rPos.setY(i, -12);
+        rPos.setY(i, -18);
         cTmp.copy(cLow);
       }
       rCols[i * 3] = cTmp.r;
@@ -99,18 +99,16 @@ export class EnvironmentSky {
     }
     ringGeo.setAttribute('color', new THREE.BufferAttribute(rCols, 3));
     ringGeo.computeVertexNormals();
-    this.vistaMaterial = new THREE.MeshStandardMaterial({
+    this.vistaMaterial = new THREE.MeshLambertMaterial({
       vertexColors: true,
-      roughness: 0.96,
-      metalness: 0.0,
       side: THREE.BackSide,
     });
     this.vistaRing = new THREE.Mesh(ringGeo, this.vistaMaterial);
     this.vistaRing.position.set(0, 0, 0);
     scene.add(this.vistaRing);
 
-    // Shimmering coastal ocean with wave bump ripples
-    const waterGeo = new THREE.PlaneGeometry(2600, 2600, 1, 1);
+    // Shimmering coastal ocean & river basin water plane
+    const waterGeo = new THREE.PlaneGeometry(6400, 6400, 1, 1);
     waterGeo.rotateX(-Math.PI / 2);
     this.waterMaterial = new THREE.MeshStandardMaterial({
       color: 0x0f4c6e,

@@ -94,6 +94,15 @@ export class ProjectApexGame {
   private takedownCount = 0;
   private takedownLabel: string | null = null;
   private takedownBannerTimer = 0;
+  private stuntLabel: string | null = null;
+  private stuntBannerTimer = 0;
+  private airTimeSec = 0;
+  private liveDriftPoints = 0;
+  private driftCombo = 1;
+  private driftGraceTimer = 0;
+  private launchRpmNorm = 0;
+  private wasCountdownBlocking = false;
+  private nearMissCooldowns = new WeakMap<object, number>();
   private saveDebounceTimer: number | null = null;
   private disposed = false;
   private initialized = false;
@@ -171,8 +180,12 @@ export class ProjectApexGame {
   }
 
   private async bootAsync(): Promise<void> {
-    useApexStore.getState().setLoading(86, 'Loading player save');
+    useApexStore.getState().setLoading(82, 'Loading player save');
     this.profile = await this.saveManager.loadProfile();
+    if (this.disposed) return;
+
+    useApexStore.getState().setLoading(90, 'Loading 3D map landmarks');
+    await this.world.loadRealMapModels();
     if (this.disposed) return;
 
     if (this.profile.settings.autoQuality !== false) {
@@ -188,8 +201,15 @@ export class ProjectApexGame {
 
     this.applyAllSettings(this.profile.settings);
     this.spawnPlayerVehicle(this.profile.activeVehicleId, 0, 18, 0);
+    await this.playerMesh.readyPromise;
+    if (this.disposed) return;
     this.rebuildGarageVehicle(this.profile.activeVehicleId);
     this.garageShowcaseId = this.profile.activeVehicleId;
+
+    // Pre-compile GLSL shaders once on real GPUs so driving across new chunks/models never hitches
+    if (!this.apexRenderer.isSoftwareGl) {
+      this.apexRenderer.renderer.compile(this.scene, this.cameraMgr.camera);
+    }
 
     useApexStore.getState().setProfile(this.profile);
     useApexStore.getState().setLoading(100, 'Ready');
@@ -345,6 +365,12 @@ export class ProjectApexGame {
     this.police.clearPursuit();
     this.races.startRace(ev, this.playerBody);
     this.lastCountdownVal = -1;
+    this.wasCountdownBlocking = true;
+    this.launchRpmNorm = 0;
+    this.airTimeSec = 0;
+    this.liveDriftPoints = 0;
+    this.driftCombo = 1;
+    this.driftGraceTimer = 0;
     this.setScreen('playing');
     this.world.updateStreaming(this.playerBody.x, this.playerBody.z);
     this.cameraMgr.snapToVehicle(this.playerBody);
@@ -490,6 +516,11 @@ export class ProjectApexGame {
         carbonFiberBump: this.textures.carbonFiberBump,
         brakeRotorMap: this.textures.brakeRotorMap,
         lightGlowSprite: this.textures.lightGlowSprite,
+        metallicFlakeBump: this.textures.metallicFlakeBump,
+        hexGrilleMap: this.textures.hexGrilleMap,
+        hexGrilleBump: this.textures.hexGrilleBump,
+        headlightLensMap: this.textures.headlightLensMap,
+        taillightLensMap: this.textures.taillightLensMap,
       },
     });
     const y = this.world.terrain.getHeightAt(x, z);
@@ -520,6 +551,11 @@ export class ProjectApexGame {
         carbonFiberBump: this.textures.carbonFiberBump,
         brakeRotorMap: this.textures.brakeRotorMap,
         lightGlowSprite: this.textures.lightGlowSprite,
+        metallicFlakeBump: this.textures.metallicFlakeBump,
+        hexGrilleMap: this.textures.hexGrilleMap,
+        hexGrilleBump: this.textures.hexGrilleBump,
+        headlightLensMap: this.textures.headlightLensMap,
+        taillightLensMap: this.textures.taillightLensMap,
       },
     });
     if (this.garageMesh.headlightSpot) {
@@ -782,6 +818,20 @@ export class ProjectApexGame {
     }
   }
 
+  private awardStunt(label: string, credits: number, xp: number, nitroGain: number): void {
+    this.stuntLabel = `${label}  +${credits.toLocaleString()} CR`;
+    this.stuntBannerTimer = 1.9;
+    const nextXp = this.profile.xp + xp;
+    this.profile = {
+      ...this.profile,
+      credits: this.profile.credits + credits,
+      xp: nextXp,
+      level: xpToLevel(nextXp),
+    };
+    this.playerBody.nitro = Math.min(1, this.playerBody.nitro + nitroGain);
+    this.commitProfile();
+  }
+
   private triggerTakedown(
     label: string,
     x: number,
@@ -806,6 +856,7 @@ export class ProjectApexGame {
     this.commitProfile();
 
     this.particles.spawnExplosion(x, y + 0.75, z);
+    this.cameraMgr.addImpactShake(0.38);
     this.audio.playCollision(16);
     this.audio.playCheckpoint(true);
 
@@ -836,6 +887,48 @@ export class ProjectApexGame {
         ? { ...emptyVehicleInput(), throttle: rawInput.throttle }
         : rawInput;
 
+      // Track countdown launch RPM sweet-spot (0.58..0.92 of rev range -> Perfect Launch burst on GO!)
+      const rpmNorm =
+        (this.playerBody.rpm - this.playerBody.spec.idleRpm) /
+        Math.max(1000, this.playerBody.spec.maxRpm - this.playerBody.spec.idleRpm);
+      if (blocking) {
+        this.wasCountdownBlocking = true;
+        this.launchRpmNorm = Math.max(0, Math.min(1, rpmNorm));
+      } else if (this.wasCountdownBlocking) {
+        this.wasCountdownBlocking = false;
+        if (this.launchRpmNorm >= 0.52 && this.launchRpmNorm <= 0.94 && rawInput.throttle > 0.25) {
+          this.playerBody.launchBoostTimer = 1.65;
+          this.awardStunt('PERFECT LAUNCH!', 300, 40, 0.3);
+          this.cameraMgr.addImpactShake(0.24);
+          this.audio.playBlowOff(1.0);
+        }
+        this.launchRpmNorm = 0;
+      }
+
+      // Slipstream / drafting detection behind race opponents
+      let slipstreaming = false;
+      if (this.races.active && !blocking && this.playerBody.speedKmh >= 95 && this.races.opponents.length > 0) {
+        const fwdX = Math.sin(this.playerBody.yaw);
+        const fwdZ = Math.cos(this.playerBody.yaw);
+        const rightX = fwdZ;
+        const rightZ = -fwdX;
+        for (let i = 0; i < this.races.opponents.length; i++) {
+          const op = this.races.opponents[i].body;
+          const dx = op.x - this.playerBody.x;
+          const dz = op.z - this.playerBody.z;
+          const ahead = dx * fwdX + dz * fwdZ;
+          const lateral = Math.abs(dx * rightX + dz * rightZ);
+          if (ahead > 4.2 && ahead < 26 && lateral < 2.8) {
+            slipstreaming = true;
+            break;
+          }
+        }
+      }
+      this.playerBody.slipstreamActive = slipstreaming;
+      if (slipstreaming) {
+        this.playerBody.nitro = Math.min(1, this.playerBody.nitro + dt * 0.08);
+      }
+
       const stepRes = this.physics.stepVehicle(
         this.playerBody,
         dt,
@@ -849,6 +942,50 @@ export class ProjectApexGame {
       if (this.takedownBannerTimer > 0) {
         this.takedownBannerTimer = Math.max(0, this.takedownBannerTimer - dt);
       }
+      if (this.stuntBannerTimer > 0) {
+        this.stuntBannerTimer = Math.max(0, this.stuntBannerTimer - dt);
+      }
+
+      // Track airborne stunt time & reward clean jumps
+      if (this.playerBody.airborne && !blocking) {
+        this.airTimeSec += dt;
+      } else if (this.airTimeSec > 0) {
+        if (this.airTimeSec >= 0.45) {
+          const airCr = Math.min(1500, Math.round(this.airTimeSec * 240));
+          this.awardStunt(`AIR TIME ${this.airTimeSec.toFixed(1)}s`, airCr, Math.round(airCr * 0.12), 0.22);
+          this.cameraMgr.addImpactShake(Math.min(0.32, 0.1 + this.airTimeSec * 0.12));
+        }
+        this.airTimeSec = 0;
+      }
+
+      // Free-roam & race Drift Combo Multiplier (x1..x5)
+      if (!blocking && this.playerBody.isDrifting && this.playerBody.speedKmh > 38) {
+        this.driftGraceTimer = 1.05;
+        this.liveDriftPoints += this.playerBody.driftAngleDeg * this.playerBody.speedKmh * dt * 0.14;
+        this.driftCombo = Math.min(5, 1 + Math.floor(this.liveDriftPoints / 340));
+      } else if (this.driftGraceTimer > 0) {
+        this.driftGraceTimer = Math.max(0, this.driftGraceTimer - dt);
+        if (this.driftGraceTimer === 0 && this.liveDriftPoints >= 90) {
+          const totalPts = Math.round(this.liveDriftPoints);
+          const cr = Math.min(2000, Math.round(totalPts * 0.42 * this.driftCombo));
+          this.awardStunt(
+            `DRIFT x${this.driftCombo} (${totalPts})`,
+            cr,
+            Math.round(cr * 0.1),
+            Math.min(0.45, 0.08 * this.driftCombo)
+          );
+          this.profile = {
+            ...this.profile,
+            totalDriftScore: this.profile.totalDriftScore + totalPts,
+          };
+          this.commitProfile();
+          this.liveDriftPoints = 0;
+          this.driftCombo = 1;
+        }
+      } else {
+        this.liveDriftPoints = 0;
+        this.driftCombo = 1;
+      }
 
       if (stepRes.hitBoostPad) {
         this.particles.spawnBurst(
@@ -861,6 +998,7 @@ export class ProjectApexGame {
           1.0,
           11
         );
+        this.cameraMgr.addImpactShake(0.18);
         this.audio.playCheckpoint(false);
         useApexStore.getState().showToast('BOOST PAD — NITRO FULL!');
       }
@@ -876,6 +1014,7 @@ export class ProjectApexGame {
           0.25,
           9
         );
+        this.cameraMgr.addImpactShake(0.16);
         this.audio.playCollision(6);
       }
 
@@ -885,6 +1024,7 @@ export class ProjectApexGame {
           this.playerBody.lastImpactLocalZ,
           stepRes.impactIntensity
         );
+        this.cameraMgr.addImpactShake(Math.min(0.35, stepRes.impactIntensity * 0.024));
         this.audio.playCollision(stepRes.impactIntensity);
         if (stepRes.impactIntensity > 4.0) {
           this.particles.spawnBurst(
@@ -924,6 +1064,7 @@ export class ProjectApexGame {
         this.audio.playCheckpoint(false);
       }
       if (raceStep.maxImpact > 1.5) {
+        this.cameraMgr.addImpactShake(Math.min(0.35, raceStep.maxImpact * 0.025));
         this.audio.playCollision(raceStep.maxImpact);
         const tkThreshold = this.playerBody.nitroActive ? 5.5 : 8.5;
         if (raceStep.hitBody && raceStep.maxImpact >= tkThreshold) {
@@ -975,7 +1116,7 @@ export class ProjectApexGame {
         this.setScreen('results');
       }
 
-      // Traffic AI
+      // Traffic AI + High-speed Near Miss detection
       const trafficRes = this.traffic.update(
         dt,
         this.playerBody,
@@ -985,12 +1126,36 @@ export class ProjectApexGame {
       );
       if (trafficRes.maxImpact > 1.5) {
         this.playerMesh.damage.applyImpact(0, 0.8, trafficRes.maxImpact);
+        this.cameraMgr.addImpactShake(Math.min(0.38, trafficRes.maxImpact * 0.028));
         this.audio.playCollision(trafficRes.maxImpact);
         const tkThreshold = this.playerBody.nitroActive ? 5.5 : 8.5;
         if (trafficRes.hitVehicle && trafficRes.maxImpact >= tkThreshold) {
           const tv = trafficRes.hitVehicle;
           this.triggerTakedown('TRAFFIC WRECK!', tv.body.x, tv.body.y, tv.body.z);
           tv.t = Math.max(0.05, Math.min(0.95, tv.t + (tv.forward ? -0.06 : 0.06)));
+        }
+      } else if (
+        !blocking &&
+        this.playerBody.speedKmh >= 92 &&
+        trafficRes.maxImpact === 0 &&
+        (!this.races.active || this.races.currentEvent?.type !== 'drag')
+      ) {
+        const nowSec = performance.now() * 0.001;
+        for (let i = 0; i < this.traffic.vehicles.length; i++) {
+          const tv = this.traffic.vehicles[i];
+          const dx = tv.body.x - this.playerBody.x;
+          const dz = tv.body.z - this.playerBody.z;
+          const dSq = dx * dx + dz * dz;
+          const minPass = this.playerBody.getBoundingRadius() + tv.body.getBoundingRadius() + 2.15;
+          if (dSq < minPass * minPass && Math.abs(tv.body.y - this.playerBody.y) < 2.2) {
+            const last = this.nearMissCooldowns.get(tv) ?? -10;
+            if (nowSec - last > 3.5) {
+              this.nearMissCooldowns.set(tv, nowSec);
+              this.awardStunt('NEAR MISS!', 150, 20, 0.14);
+              this.audio.playCheckpoint(false);
+              break;
+            }
+          }
         }
       }
 
@@ -1004,6 +1169,7 @@ export class ProjectApexGame {
         this.races.currentEvent?.type !== 'timeTrial' && this.races.currentEvent?.type !== 'drag'
       );
       if (policeRes.maxImpact > 1.5) {
+        this.cameraMgr.addImpactShake(Math.min(0.38, policeRes.maxImpact * 0.028));
         this.audio.playCollision(policeRes.maxImpact);
         const tkThreshold = this.playerBody.nitroActive ? 5.5 : 8.5;
         if (policeRes.hitBody && policeRes.maxImpact >= tkThreshold) {
@@ -1344,6 +1510,12 @@ export class ProjectApexGame {
         audioUnlocked: this.audio.unlocked,
         takedownLabel: this.takedownBannerTimer > 0 ? this.takedownLabel : null,
         takedownCount: this.takedownCount,
+        driftCombo: this.driftCombo,
+        liveDriftPoints: Math.round(this.liveDriftPoints),
+        slipstreamActive: b.slipstreamActive,
+        airTimeSec: Math.round(this.airTimeSec * 10) / 10,
+        stuntLabel: this.stuntBannerTimer > 0 ? this.stuntLabel : null,
+        launchReadyPct: this.races.isCountdownBlocking() ? this.launchRpmNorm : 0,
       });
     }
   };

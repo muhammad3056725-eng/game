@@ -30,6 +30,9 @@ export class PhysicsWorld {
     const roadQ = this.roads.queryClosestRoad(body.x, body.z);
     const offRoad = roadQ.edgeDist > 2.6;
     let groundY = this.terrain.getHeightAt(body.x, body.z);
+    if (roadQ.edgeDist <= 0.15 && roadQ.y > groundY) {
+      groundY = roadQ.y;
+    }
     const normal = this.terrain.getNormalAt(body.x, body.z);
     let effNormX = normal.nx;
     let effNormZ = normal.nz;
@@ -89,9 +92,11 @@ export class PhysicsWorld {
       holdStill
     );
 
-    // Keep car above sea floor slightly if driving off coastal cliff
-    if (body.y < -1.5) {
-      body.y = -1.5;
+    // Keep car above sea floor if driving off coastal cliff
+    const minSeaY = Math.max(groundY, -1.5);
+    if (body.y < minSeaY) {
+      body.y = minSeaY;
+      if (body.vy < 0) body.vy = 0;
     }
 
     const hit = this.collisions.resolveCircleVsStatic(

@@ -26,13 +26,14 @@ export class TrafficVehicle {
     terrain: TerrainSystem
   ) {
     const trafficIds = [
-      'hikari-chibi',
-      'matsuda-komorebi',
-      'volkner-kombi',
-      'crownline-sovereign',
-      'hauler-freighter',
       'stallion-gt69',
+      'cheetah-nomad',
+      'blitzkrieg-m4',
+      'kuroki-r34',
+      'rallye-quattro',
+      'nomad-trailblazer',
       'summit-luxury-4x4',
+      'titan-dually',
       'medevac-ambulance',
       'metro-transit-bus',
     ];
@@ -98,19 +99,19 @@ export class TrafficVehicle {
       const rx = ox - this.body.x;
       const rz = oz - this.body.z;
       const proj = rx * fwdX + rz * fwdZ;
-      if (proj > 0 && proj < minDist) {
+      if (proj > -2.5 && proj < minDist) {
         const lat = Math.abs(rx * fwdZ - rz * fwdX);
-        if (lat < 3.2) {
-          speedFactor = Math.min(speedFactor, Math.max(0, (proj - 6.5) / minDist));
+        if (lat < 4.2) {
+          speedFactor = Math.min(speedFactor, Math.max(0, (proj - 8.0) / minDist));
         }
       }
     };
 
-    checkObstacle(playerBody.x, playerBody.z, 20);
+    checkObstacle(playerBody.x, playerBody.z, 24);
     for (let i = 0; i < others.length; i++) {
       const o = others[i];
       if (o === this) continue;
-      checkObstacle(o.body.x, o.body.z, 15);
+      checkObstacle(o.body.x, o.body.z, 16);
     }
 
     this.stopped = speedFactor < 0.25;
@@ -118,20 +119,26 @@ export class TrafficVehicle {
     const dir = this.forward ? 1 : -1;
     this.t += (dir * speed * dt) / Math.max(10, this.segment.length);
 
-    // Intersection transition
+    // Intersection transition (wait cleanly if player is parked right at the intersection)
     if (this.t >= 1 || this.t <= 0) {
       const arrivedNode = this.t >= 1 ? this.segment.b : this.segment.a;
-      const choices = roads.adjacency.get(arrivedNode.id) || [];
-      const nonBack = choices.filter((c) => c !== this.segment);
-      const nextSeg =
-        nonBack.length > 0
-          ? nonBack[Math.floor(Math.random() * nonBack.length)]
-          : this.segment;
-      this.segment = nextSeg;
-      this.forward = nextSeg.a.id === arrivedNode.id;
-      this.t = this.forward ? 0.02 : 0.98;
-      this.laneOffset = Math.min(4.2, nextSeg.width * 0.24);
-      this.cruiseSpeed = Math.min(21, (nextSeg.speedLimitKmh / 3.6) * (0.62 + Math.random() * 0.2));
+      const distPlayerNode = Math.hypot(arrivedNode.x - playerBody.x, arrivedNode.z - playerBody.z);
+      if (distPlayerNode < 9.5) {
+        this.t = Math.max(0.02, Math.min(0.98, this.t));
+        this.stopped = true;
+      } else {
+        const choices = roads.adjacency.get(arrivedNode.id) || [];
+        const nonBack = choices.filter((c) => c !== this.segment);
+        const nextSeg =
+          nonBack.length > 0
+            ? nonBack[Math.floor(Math.random() * nonBack.length)]
+            : this.segment;
+        this.segment = nextSeg;
+        this.forward = nextSeg.a.id === arrivedNode.id;
+        this.t = this.forward ? 0.02 : 0.98;
+        this.laneOffset = Math.min(4.2, nextSeg.width * 0.24);
+        this.cruiseSpeed = Math.min(21, (nextSeg.speedLimitKmh / 3.6) * (0.62 + Math.random() * 0.2));
+      }
     }
 
     const pose = this.computeWorldPose(terrain);

@@ -36,9 +36,11 @@ export class ApexRenderer {
     this.onContextLost = callbacks?.onContextLost;
     this.onContextRestored = callbacks?.onContextRestored;
 
+    const isMobileUa =
+      typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
     const quality = QUALITY_PROFILES[initialQuality];
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && quality.antialias,
+      antialias: !this.isSoftwareGl && !isMobileUa && quality.antialias,
       powerPreference: 'high-performance',
       stencil: false,
     });
@@ -46,7 +48,7 @@ export class ApexRenderer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && quality.shadowsEnabled;
 
     const width = container.clientWidth || window.innerWidth;

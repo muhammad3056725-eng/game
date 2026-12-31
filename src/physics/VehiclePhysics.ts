@@ -52,6 +52,8 @@ export class VehiclePhysicsBody {
   public justLanded = false;
   public boostPadCooldown = 0;
   public takedownCooldown = 0;
+  public slipstreamActive = false;
+  public launchBoostTimer = 0;
 
   // Weight transfer & suspension corners
   public pitchRad = 0;
@@ -63,6 +65,8 @@ export class VehiclePhysicsBody {
 
   private lastForwardSpeed = 0;
   private lastLateralSpeed = 0;
+  private brakingFromForward = false;
+  private reverseHoldTimer = 0;
 
   constructor(spec: EffectiveVehicleSpec, startX = 0, startY = 0, startZ = 0, startYaw = 0) {
     this.spec = spec;
@@ -111,6 +115,10 @@ export class VehiclePhysicsBody {
     this.justLanded = false;
     this.boostPadCooldown = 0;
     this.takedownCooldown = 0;
+    this.slipstreamActive = false;
+    this.launchBoostTimer = 0;
+    this.brakingFromForward = false;
+    this.reverseHoldTimer = 0;
     this.prev = { x, y, z, yaw, pitch: 0, roll: 0 };
   }
 
@@ -153,6 +161,7 @@ export class VehiclePhysicsBody {
     if (this.shiftCooldown > 0) this.shiftCooldown -= dt;
     if (this.boostPadCooldown > 0) this.boostPadCooldown -= dt;
     if (this.takedownCooldown > 0) this.takedownCooldown -= dt;
+    if (this.launchBoostTimer > 0) this.launchBoostTimer = Math.max(0, this.launchBoostTimer - dt);
 
     if (holdStill) {
       this.vx = 0;
@@ -174,7 +183,7 @@ export class VehiclePhysicsBody {
       this.rpm = damp(this.rpm, clamp(revTarget, this.spec.idleRpm, this.spec.maxRpm), 10, dt);
       this.pitchRad = damp(this.pitchRad, 0, 10, dt);
       this.rollRad = damp(this.rollRad, 0, 10, dt);
-      this.y = lerp(this.y, groundHeight, Math.min(1, dt * 20));
+      this.y = groundHeight;
       this.lastForwardSpeed = 0;
       this.lastLateralSpeed = 0;
       return;
@@ -200,10 +209,13 @@ export class VehiclePhysicsBody {
     this.lateralSpeed = this.vx * rightX + this.vz * rightZ;
     const absFwd = Math.abs(this.forwardSpeed);
 
-    // Speed-sensitive steering angle
-    const speedFactor = clamp(1 - absFwd / 78, 0.34, 1.0);
-    const targetSteer = clamp(input.steer, -1, 1) * spec.maxSteerAngle * speedFactor;
-    this.steerAngle = damp(this.steerAngle, targetSteer, assist.steeringSpeed * 2.1, dt);
+    // Smooth progressive speed-sensitive steering angle (responsive low-speed, composed highway stability)
+    const speedFactor = clamp(1 / (1 + Math.pow(absFwd / 16, 1.5)), 0.14, 1.0);
+    const effMaxSteer = Math.min(spec.maxSteerAngle, 0.44);
+    const targetSteer = clamp(input.steer, -1, 1) * effMaxSteer * speedFactor;
+    const turningOut = Math.abs(targetSteer) > Math.abs(this.steerAngle);
+    const steerRate = turningOut ? assist.steeringSpeed * 0.85 : assist.steeringSpeed * 1.9;
+    this.steerAngle = damp(this.steerAngle, targetSteer, steerRate, dt);
 
     // Effective surface & weather tire grip
     let surfaceGrip = 1.0;
@@ -218,7 +230,7 @@ export class VehiclePhysicsBody {
 
     const totalGrip = spec.tireGrip * assist.gripMultiplier * weatherGripMul * surfaceGrip;
 
-    // Transmission: reverse auto-engage when stopped and holding brake
+    // Transmission: braking from forward speed stops cleanly & holds still until brake is released & pressed again
     const gears = spec.gearRatios;
     const topGear = gears.length;
 
@@ -233,15 +245,33 @@ export class VehiclePhysicsBody {
         this.justShifted = true;
       }
     } else {
-      // Automatic gearbox with smooth reverse handling
-      if (this.forwardSpeed < 0.8 && this.brakeApplied > 0.35 && this.throttleApplied < 0.1) {
-        if (this.gear !== -1) {
+      // Latch when user starts braking while moving forward so stopping NEVER immediately triggers reverse
+      if (this.forwardSpeed > 0.15 && input.brake > 0.1) {
+        this.brakingFromForward = true;
+      }
+      if (input.brake < 0.08) {
+        this.brakingFromForward = false;
+        this.reverseHoldTimer = 0;
+      }
+
+      if (
+        !this.brakingFromForward &&
+        this.forwardSpeed <= 0.15 &&
+        this.forwardSpeed >= -0.2 &&
+        input.brake > 0.35 &&
+        input.throttle < 0.1
+      ) {
+        this.reverseHoldTimer += dt;
+        if (this.reverseHoldTimer >= 0.18 && this.gear !== -1) {
           this.gear = -1;
-          this.shiftCooldown = 0.2;
+          this.shiftCooldown = 0.18;
         }
-      } else if (this.gear === -1 && this.throttleApplied > 0.25 && this.forwardSpeed > -1.5) {
+      } else if (this.gear === -1 && this.throttleApplied > 0.2 && this.forwardSpeed > -0.6) {
         this.gear = 1;
-        this.shiftCooldown = 0.2;
+        this.shiftCooldown = 0.18;
+      } else if (this.gear === -1 && Math.abs(this.forwardSpeed) < 0.25 && input.brake < 0.08) {
+        // Return cleanly to 1st gear once stopped in reverse and brake released
+        this.gear = 1;
       }
 
       if (this.gear >= 1 && this.shiftCooldown <= 0) {
@@ -306,15 +336,22 @@ export class VehiclePhysicsBody {
         longForce += this.throttleApplied * spec.mass * (handlingMode === 'arcade' ? 3.2 : 1.6);
       }
 
-      // Nitro boost
+      // Nitro boost & launch surge
       const wantsNitro = Boolean(input.nitro) && this.nitro > 0.04 && this.throttleApplied > 0.1;
-      this.nitroActive = wantsNitro;
+      const launchSurging = this.launchBoostTimer > 0 && this.throttleApplied > 0.2;
+      this.nitroActive = wantsNitro || launchSurging;
       if (wantsNitro) {
         longForce += spec.mass * 9.2;
         this.nitro = Math.max(0, this.nitro - dt * 0.28);
+      } else if (launchSurging) {
+        longForce += spec.mass * 7.4;
       } else {
         const recharge = this.isDrifting ? 0.16 : 0.045;
         this.nitro = Math.min(1, this.nitro + dt * recharge);
+      }
+
+      if (this.slipstreamActive && this.forwardSpeed > 20) {
+        longForce += spec.mass * 2.25;
       }
 
       // Braking
@@ -327,15 +364,19 @@ export class VehiclePhysicsBody {
       this.nitroActive = false;
     }
 
-    // Handbrake drag
-    if (input.handbrake) {
-      longForce -= Math.sign(this.forwardSpeed || 1) * spec.brakeForce * 0.58;
+    // Handbrake drag (never push a stopped car backwards!)
+    if (input.handbrake && absFwd > 0.05) {
+      longForce -= Math.sign(this.forwardSpeed) * spec.brakeForce * 0.58;
     }
 
-    // Aerodynamic drag + rolling resistance
+    // Aerodynamic drag + rolling resistance (slipstream cuts aero drag cleanly)
     const downforce = spec.downforce * 0.65 * this.forwardSpeed * this.forwardSpeed;
-    const aeroDrag = 0.5 * 1.225 * spec.dragCoefficient * 2.1 * this.forwardSpeed * absFwd;
-    const rollRes = rollingDrag * (spec.mass * 9.81 + downforce) * Math.sign(this.forwardSpeed);
+    const slipDragMul = this.slipstreamActive ? 0.62 : 1.0;
+    const aeroDrag = 0.5 * 1.225 * spec.dragCoefficient * 2.1 * this.forwardSpeed * absFwd * slipDragMul;
+    const rollRes =
+      absFwd > 0.08
+        ? rollingDrag * (spec.mass * 9.81 + downforce) * Math.sign(this.forwardSpeed)
+        : 0;
     longForce -= aeroDrag + rollRes;
 
     // Gentle engine braking when coasting
@@ -348,25 +389,35 @@ export class VehiclePhysicsBody {
     const turnRadiusFactor = absFwd > 0.4 ? Math.min(1, absFwd / 6.5) : 0;
     const revSign = this.forwardSpeed >= -0.2 ? 1 : -1;
 
-    // Bicycle-model target yaw rate scaled by grip & drift assist
+    // Bicycle-model target yaw rate scaled smoothly by grip & drift assist
     const desiredYawRate =
-      (this.steerAngle * Math.min(absFwd, 48) / (spec.wheelbase * 1.15)) *
+      (this.steerAngle * Math.min(absFwd, 34) / (spec.wheelbase * 1.38)) *
       revSign *
-      (input.handbrake ? 1.55 : 1.0) *
-      (0.86 + assist.driftAssist * 0.24) *
+      (input.handbrake ? 1.42 : 1.0) *
+      (0.84 + assist.driftAssist * 0.16) *
       turnRadiusFactor;
 
-    const maxYawByGrip = (effLateralGrip * 9.81) / Math.max(absFwd, 6.5) * 1.65;
+    const maxYawByGrip =
+      ((effLateralGrip * 9.81) / Math.max(absFwd, 7.5)) * (input.handbrake ? 1.35 : 1.08);
     const clampedYawRate = clamp(desiredYawRate, -maxYawByGrip, maxYawByGrip);
-    this.angularVelY = damp(this.angularVelY, clampedYawRate, input.handbrake ? 6.5 : 8.5, dt);
+    // Countersteer & center-return feels sharper so slides catch cleanly without over-rotation
+    const counterSteering =
+      Math.abs(this.lateralSpeed) > 2.5 &&
+      Math.sign(input.steer) !== 0 &&
+      Math.sign(input.steer) === Math.sign(this.lateralSpeed);
+    const yawDampRate = input.handbrake ? 6.5 : counterSteering ? 11.5 : 8.5;
+    this.angularVelY = damp(this.angularVelY, clampedYawRate, yawDampRate, dt);
     this.yaw += this.angularVelY * dt;
 
     // Update forward acceleration
     const longAccel = longForce / spec.mass;
     let nextFwd = this.forwardSpeed + longAccel * dt;
 
-    // Prevent creeping backwards when braking to stop in forward gear
-    if (this.gear >= 1 && this.brakeApplied > 0.1 && this.forwardSpeed > 0 && nextFwd < 0) {
+    // Prevent creeping backwards when braking or handbraking to a stop in forward gear
+    if (this.gear >= 1 && (this.brakeApplied > 0.05 || input.handbrake) && this.forwardSpeed >= 0 && nextFwd < 0) {
+      nextFwd = 0;
+    }
+    if (this.gear >= 1 && input.handbrake && this.forwardSpeed <= 0 && nextFwd > 0) {
       nextFwd = 0;
     }
 
@@ -384,6 +435,16 @@ export class VehiclePhysicsBody {
       nextLat -= Math.sign(this.steerAngle) * Math.min(9.5, absFwd * 0.28) * dt * 2.2;
     }
 
+    // Clean stationary park-hold: when stopped and not actively commanding movement, lock velocity to zero
+    const commandingMove =
+      this.throttleApplied > 0.06 ||
+      (this.gear === -1 && (manualTransmission ? this.throttleApplied > 0.06 : this.brakeApplied > 0.06));
+    if (!commandingMove && Math.abs(nextFwd) < 0.35 && Math.abs(nextLat) < 0.35) {
+      nextFwd = 0;
+      nextLat = 0;
+      this.angularVelY = 0;
+    }
+
     // Convert updated local velocities back to world X/Z
     const nSin = Math.sin(this.yaw);
     const nCos = Math.cos(this.yaw);
@@ -395,7 +456,7 @@ export class VehiclePhysicsBody {
     this.z += this.vz * dt;
 
     // Soft world boundary containment
-    const bound = 720;
+    const bound = 1520;
     if (Math.abs(this.x) > bound) {
       this.x = Math.sign(this.x) * bound;
       this.vx *= -0.35;
@@ -405,7 +466,7 @@ export class VehiclePhysicsBody {
       this.vz *= -0.35;
     }
 
-    // Track ground height with real gravity/airborne jump physics
+    // Track ground height with hard floor contact (never sink below rising terrain or road slopes!)
     if (this.y > groundHeight + 0.08 || this.vy > 0.05) {
       this.airborne = true;
       this.vy -= 18.5 * dt;
@@ -418,8 +479,12 @@ export class VehiclePhysicsBody {
         this.vy = 0;
         this.airborne = false;
       }
+    } else if (this.y <= groundHeight) {
+      this.y = groundHeight;
+      this.vy = 0;
+      this.airborne = false;
     } else {
-      this.y = lerp(this.y, groundHeight, Math.min(1, dt * 20));
+      this.y = Math.max(groundHeight, lerp(this.y, groundHeight, Math.min(1, dt * 20)));
       this.vy = 0;
       this.airborne = false;
     }

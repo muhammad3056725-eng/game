@@ -24,12 +24,27 @@ export function MobileControls({ game }: MobileControlsProps) {
   const bind = (
     setter: (active: boolean) => void
   ) => ({
-    onPointerDown: (e: React.PointerEvent) => {
+    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.preventDefault();
       game.unlockAudio();
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported
+      }
       setter(true);
     },
-    onPointerUp: () => setter(false),
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+      setter(false);
+    },
+    onLostPointerCapture: () => setter(false),
     onPointerLeave: () => setter(false),
     onPointerCancel: () => setter(false),
   });

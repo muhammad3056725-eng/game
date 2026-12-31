@@ -7,8 +7,11 @@ export interface ProceduralTexturePack {
   roadSurfaceMap: THREE.CanvasTexture;
   dirtRoadMap: THREE.CanvasTexture;
   grassMap: THREE.CanvasTexture;
+  rockCliffMap: THREE.CanvasTexture;
   terrainDetailBump: THREE.CanvasTexture;
   concreteMap: THREE.CanvasTexture;
+  terracottaTileMap: THREE.CanvasTexture;
+  timberPlankMap: THREE.CanvasTexture;
   buildingGlassMap: THREE.CanvasTexture;
   buildingGlassEmissive: THREE.CanvasTexture;
   buildingConcreteMap: THREE.CanvasTexture;
@@ -24,6 +27,11 @@ export interface ProceduralTexturePack {
   carbonFiberBump: THREE.CanvasTexture;
   brakeRotorMap: THREE.CanvasTexture;
   lightGlowSprite: THREE.CanvasTexture;
+  metallicFlakeBump: THREE.CanvasTexture;
+  hexGrilleMap: THREE.CanvasTexture;
+  hexGrilleBump: THREE.CanvasTexture;
+  headlightLensMap: THREE.CanvasTexture;
+  taillightLensMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -189,60 +197,136 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   dctx.fillRect(478, 0, 34, 512);
   const dirtRoadMap = track(configure(dc, true, maxAnisotropy, 1, 1));
 
-  // Detailed natural terrain grass/soil texture (tinted by vertex colors!)
+  // Detailed natural terrain grass/soil/pebble texture (tinted smoothly by biome vertex colors!)
   const [gc, gctx] = makeCanvas(512, 512);
-  gctx.fillStyle = '#c8cbb8';
+  gctx.fillStyle = '#d4d6c8';
   gctx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 14000; i++) {
-    const v = 160 + Math.floor(Math.random() * 80);
-    gctx.fillStyle = `rgba(${v},${v + 2},${Math.max(0, v - 8)},0.45)`;
-    gctx.fillRect(Math.random() * 512, Math.random() * 512, 3, 3);
-  }
-  for (let i = 0; i < 180; i++) {
+  for (let i = 0; i < 200; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 512;
-    const r = 10 + Math.random() * 24;
-    const shade = Math.random() > 0.5 ? 'rgba(255,255,250,0.08)' : 'rgba(60,68,55,0.12)';
+    const r = 12 + Math.random() * 34;
+    const shade = Math.random() > 0.5 ? 'rgba(255,255,248,0.11)' : 'rgba(65,72,58,0.14)';
     gctx.fillStyle = shade;
     gctx.beginPath();
     gctx.arc(x, y, r, 0, Math.PI * 2);
     gctx.fill();
   }
-  const grassMap = track(configure(gc, true, maxAnisotropy, 4, 4));
+  for (let i = 0; i < 18000; i++) {
+    const v = 165 + Math.floor(Math.random() * 82);
+    gctx.fillStyle = `rgba(${v},${v + 2},${Math.max(0, v - 10)},0.48)`;
+    gctx.fillRect(Math.random() * 512, Math.random() * 512, 2 + Math.floor(Math.random() * 2), 2);
+  }
+  // Fine botanical grass blades & earth micro-tufts
+  gctx.strokeStyle = 'rgba(78, 86, 62, 0.25)';
+  gctx.lineWidth = 1;
+  for (let i = 0; i < 1400; i++) {
+    const gx = Math.random() * 512;
+    const gy = Math.random() * 512;
+    gctx.beginPath();
+    gctx.moveTo(gx, gy);
+    gctx.lineTo(gx + (Math.random() - 0.5) * 4, gy - 3 - Math.random() * 4);
+    gctx.stroke();
+  }
+  const grassMap = track(configure(gc, true, maxAnisotropy, 5, 5));
+
+  // Stratified alpine granite & Mediterranean limestone cliff texture
+  const [rcf, rcfctx] = makeCanvas(512, 512);
+  rcfctx.fillStyle = '#73767a';
+  rcfctx.fillRect(0, 0, 512, 512);
+  for (let y = 0; y < 512; y += 6) {
+    const band = 96 + Math.floor(Math.sin(y * 0.045) * 18 + Math.random() * 26);
+    rcfctx.fillStyle = `rgba(${band},${band - 2},${band - 5},0.55)`;
+    rcfctx.fillRect(0, y, 512, 4 + Math.random() * 4);
+  }
+  for (let i = 0; i < 12000; i++) {
+    const v = 70 + Math.floor(Math.random() * 110);
+    rcfctx.fillStyle = `rgba(${v},${v},${v - 2},0.35)`;
+    rcfctx.fillRect(Math.random() * 512, Math.random() * 512, 3, 2);
+  }
+  // Natural fracture fissures
+  rcfctx.strokeStyle = 'rgba(28,30,34,0.42)';
+  rcfctx.lineWidth = 1.6;
+  for (let i = 0; i < 24; i++) {
+    let fx = Math.random() * 512;
+    let fy = Math.random() * 512;
+    rcfctx.beginPath();
+    rcfctx.moveTo(fx, fy);
+    for (let s = 0; s < 5; s++) {
+      fx += 14 + Math.random() * 24;
+      fy += (Math.random() - 0.5) * 16;
+      rcfctx.lineTo(fx, fy);
+    }
+    rcfctx.stroke();
+  }
+  const rockCliffMap = track(configure(rcf, true, maxAnisotropy, 3, 3));
 
   // Terrain micro-relief bump map
   const [tbc, tbctx] = makeCanvas(256, 256);
   tbctx.fillStyle = '#808080';
   tbctx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 7000; i++) {
-    const v = 70 + Math.floor(Math.random() * 120);
+  for (let i = 0; i < 8500; i++) {
+    const v = 64 + Math.floor(Math.random() * 128);
     tbctx.fillStyle = `rgb(${v},${v},${v})`;
-    tbctx.fillRect(Math.random() * 256, Math.random() * 256, 3, 3);
+    tbctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
   }
-  const terrainDetailBump = track(configure(tbc, false, maxAnisotropy, 5, 5));
+  const terrainDetailBump = track(configure(tbc, false, maxAnisotropy, 6, 6));
 
-  // Concrete / sidewalk
+  // Concrete / ashlar plaza paving stones
   const [cc, cctx] = makeCanvas(256, 256);
-  cctx.fillStyle = '#80848a';
+  cctx.fillStyle = '#84888f';
   cctx.fillRect(0, 0, 256, 256);
-  cctx.strokeStyle = 'rgba(30,33,38,0.28)';
+  cctx.strokeStyle = 'rgba(26,29,34,0.34)';
   cctx.lineWidth = 2;
-  for (let i = 0; i <= 256; i += 64) {
+  for (let y = 0; y < 256; y += 32) {
     cctx.beginPath();
-    cctx.moveTo(i, 0);
-    cctx.lineTo(i, 256);
+    cctx.moveTo(0, y);
+    cctx.lineTo(256, y);
     cctx.stroke();
-    cctx.beginPath();
-    cctx.moveTo(0, i);
-    cctx.lineTo(256, i);
-    cctx.stroke();
+    const rowOff = ((y / 32) & 1) * 32;
+    for (let x = rowOff; x < 256; x += 64) {
+      cctx.beginPath();
+      cctx.moveTo(x, y);
+      cctx.lineTo(x, y + 32);
+      cctx.stroke();
+    }
   }
-  for (let i = 0; i < 2400; i++) {
-    const v = 100 + Math.floor(Math.random() * 48);
-    cctx.fillStyle = `rgba(${v},${v},${v + 2},0.3)`;
+  for (let i = 0; i < 2800; i++) {
+    const v = 104 + Math.floor(Math.random() * 48);
+    cctx.fillStyle = `rgba(${v},${v},${v + 3},0.32)`;
     cctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
   }
   const concreteMap = track(configure(cc, true, maxAnisotropy, 1, 1));
+
+  // Mediterranean scalloped terracotta villa roof tiles
+  const [ttc, ttctx] = makeCanvas(256, 256);
+  ttctx.fillStyle = '#9c4527';
+  ttctx.fillRect(0, 0, 256, 256);
+  for (let row = 0; row < 256; row += 24) {
+    for (let col = 0; col < 256; col += 20) {
+      const shade = 140 + Math.floor(Math.random() * 34);
+      ttctx.fillStyle = `rgb(${shade},${Math.floor(shade * 0.44)},${Math.floor(shade * 0.25)})`;
+      ttctx.beginPath();
+      ttctx.arc(col + 10, row + 12, 10, 0, Math.PI, false);
+      ttctx.fill();
+      ttctx.strokeStyle = 'rgba(42,14,8,0.45)';
+      ttctx.lineWidth = 1.5;
+      ttctx.stroke();
+    }
+  }
+  const terracottaTileMap = track(configure(ttc, true, maxAnisotropy, 2, 2));
+
+  // Alpine cedar chalet timber planking
+  const [tpc, tpctx] = makeCanvas(256, 256);
+  tpctx.fillStyle = '#5e3f27';
+  tpctx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 22) {
+    const tone = 78 + Math.floor(Math.random() * 24);
+    tpctx.fillStyle = `rgb(${tone},${Math.floor(tone * 0.66)},${Math.floor(tone * 0.42)})`;
+    tpctx.fillRect(0, y, 256, 20);
+    tpctx.fillStyle = 'rgba(22,12,6,0.5)';
+    tpctx.fillRect(0, y + 20, 256, 2);
+  }
+  const timberPlankMap = track(configure(tpc, true, maxAnisotropy, 2, 2));
 
   // Modern architectural glass facade + night emissive
   const [bgc, bgctx] = makeCanvas(256, 512);
@@ -499,6 +583,101 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   lightGlowSprite.wrapS = THREE.ClampToEdgeWrapping;
   lightGlowSprite.wrapT = THREE.ClampToEdgeWrapping;
 
+  // Ultra-fine metallic paint flake micro-grain bump (for sunlit clearcoat sparkle)
+  const [mfc, mfctx] = makeCanvas(256, 256);
+  mfctx.fillStyle = '#808080';
+  mfctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 16000; i++) {
+    const v = 110 + Math.floor(Math.random() * 36);
+    mfctx.fillStyle = `rgb(${v},${v},${v})`;
+    mfctx.fillRect(Math.random() * 256, Math.random() * 256, 1, 1);
+  }
+  const metallicFlakeBump = track(configure(mfc, false, maxAnisotropy, 10, 10));
+
+  // Hexagonal motorsport honeycomb grille (albedo + bump)
+  const [hgc, hgctx] = makeCanvas(256, 256);
+  const [hgbc, hgbctx] = makeCanvas(256, 256);
+  hgctx.fillStyle = '#090b0e';
+  hgctx.fillRect(0, 0, 256, 256);
+  hgbctx.fillStyle = '#181818';
+  hgbctx.fillRect(0, 0, 256, 256);
+  const hexR = 14;
+  const hexDx = hexR * 1.732;
+  const hexDy = hexR * 1.5;
+  hgctx.strokeStyle = '#333944';
+  hgctx.lineWidth = 3.2;
+  hgbctx.strokeStyle = '#dcdcdc';
+  hgbctx.lineWidth = 3.2;
+  for (let row = -1; row < 20; row++) {
+    for (let col = -1; col < 16; col++) {
+      const cx = col * hexDx + (row % 2 === 0 ? 0 : hexDx * 0.5);
+      const cy = row * hexDy;
+      for (const ctx of [hgctx, hgbctx]) {
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const a = (Math.PI / 3) * k + Math.PI / 6;
+          const px = cx + Math.cos(a) * (hexR - 1.5);
+          const py = cy + Math.sin(a) * (hexR - 1.5);
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+  }
+  const hexGrilleMap = track(configure(hgc, true, maxAnisotropy, 5, 2));
+  const hexGrilleBump = track(configure(hgbc, false, maxAnisotropy, 5, 2));
+
+  // Crisp crystal projector optics + sharp LED DRL signature blade headlight lens
+  const [hlc, hlctx] = makeCanvas(256, 128);
+  hlctx.fillStyle = '#141922';
+  hlctx.fillRect(0, 0, 256, 128);
+  // Chrome reflector inner shrouds + twin projector lenses
+  for (const px of [78, 178]) {
+    const ring = hlctx.createRadialGradient(px, 60, 12, px, 60, 42);
+    ring.addColorStop(0, '#ffffff');
+    ring.addColorStop(0.45, '#d6ecff');
+    ring.addColorStop(0.72, '#6d7a8d');
+    ring.addColorStop(1, '#1a202c');
+    hlctx.fillStyle = ring;
+    hlctx.beginPath();
+    hlctx.arc(px, 60, 42, 0, Math.PI * 2);
+    hlctx.fill();
+    hlctx.strokeStyle = '#e2e8f0';
+    hlctx.lineWidth = 2.5;
+    hlctx.beginPath();
+    hlctx.arc(px, 60, 34, 0, Math.PI * 2);
+    hlctx.stroke();
+  }
+  // Sharp angular DRL LED lightguide bar along bottom & outer corner
+  hlctx.strokeStyle = '#ffffff';
+  hlctx.lineWidth = 8;
+  hlctx.beginPath();
+  hlctx.moveTo(14, 18);
+  hlctx.lineTo(28, 104);
+  hlctx.lineTo(238, 108);
+  hlctx.stroke();
+  const headlightLensMap = track(configure(hlc, true, maxAnisotropy, 1, 1));
+  headlightLensMap.wrapS = THREE.ClampToEdgeWrapping;
+  headlightLensMap.wrapT = THREE.ClampToEdgeWrapping;
+
+  // Smoked automotive OLED / LED lightguide taillight lens
+  const [tlc, tlctx] = makeCanvas(256, 128);
+  tlctx.fillStyle = '#1a0608';
+  tlctx.fillRect(0, 0, 256, 128);
+  tlctx.fillStyle = '#5c0c12';
+  for (let x = 18; x < 238; x += 26) {
+    tlctx.fillRect(x, 22, 18, 40);
+  }
+  // Vivid OLED double blade signature
+  tlctx.fillStyle = '#ff3838';
+  tlctx.fillRect(14, 68, 228, 14);
+  tlctx.fillRect(18, 92, 220, 12);
+  const taillightLensMap = track(configure(tlc, true, maxAnisotropy, 1, 1));
+  taillightLensMap.wrapS = THREE.ClampToEdgeWrapping;
+  taillightLensMap.wrapT = THREE.ClampToEdgeWrapping;
+
   return {
     asphaltMap,
     asphaltRoughness,
@@ -506,8 +685,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     roadSurfaceMap,
     dirtRoadMap,
     grassMap,
+    rockCliffMap,
     terrainDetailBump,
     concreteMap,
+    terracottaTileMap,
+    timberPlankMap,
     buildingGlassMap,
     buildingGlassEmissive,
     buildingConcreteMap,
@@ -523,6 +705,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     carbonFiberBump,
     brakeRotorMap,
     lightGlowSprite,
+    metallicFlakeBump,
+    hexGrilleMap,
+    hexGrilleBump,
+    headlightLensMap,
+    taillightLensMap,
     dispose: () => {
       created.forEach((t) => t.dispose());
     },

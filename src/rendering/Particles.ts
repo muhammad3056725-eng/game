@@ -239,9 +239,11 @@ export class ParticleSystem {
 
   public update(dt: number, anchorPos: THREE.Vector3, rainIntensity: number): void {
     // Update smoke
+    let smokeMoved = false;
     for (let i = 0; i < this.smokePool.length; i++) {
       const p = this.smokePool[i];
       if (!p.active) continue;
+      smokeMoved = true;
       p.life += dt;
       if (p.life >= p.maxLife) {
         p.active = false;
@@ -259,13 +261,17 @@ export class ParticleSystem {
       this.smokeColors[i * 3 + 1] = p.color.g * fade;
       this.smokeColors[i * 3 + 2] = p.color.b * fade;
     }
-    this.smokeGeo.attributes.position.needsUpdate = true;
-    this.smokeGeo.attributes.color.needsUpdate = true;
+    if (smokeMoved) {
+      this.smokeGeo.attributes.position.needsUpdate = true;
+      this.smokeGeo.attributes.color.needsUpdate = true;
+    }
 
     // Update sparks / embers
+    let sparkMoved = false;
     for (let i = 0; i < this.sparkPool.length; i++) {
       const p = this.sparkPool[i];
       if (!p.active) continue;
+      sparkMoved = true;
       p.life += dt;
       if (p.life >= p.maxLife) {
         p.active = false;
@@ -282,8 +288,10 @@ export class ParticleSystem {
       this.sparkColors[i * 3 + 1] = p.color.g * fade;
       this.sparkColors[i * 3 + 2] = p.color.b * fade;
     }
-    this.sparkGeo.attributes.position.needsUpdate = true;
-    this.sparkGeo.attributes.color.needsUpdate = true;
+    if (sparkMoved) {
+      this.sparkGeo.attributes.position.needsUpdate = true;
+      this.sparkGeo.attributes.color.needsUpdate = true;
+    }
 
     // Update rain
     if (rainIntensity > 0.02) {

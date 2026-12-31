@@ -28,6 +28,7 @@ export interface LoadedGltfCar {
   taillightMaterials: THREE.MeshStandardMaterial[];
   wheels: LoadedGltfWheel[];
   steeringWheel: THREE.Object3D | null;
+  interiorNodes: THREE.Object3D[];
   exhaustPositions: THREE.Vector3[];
   driverEyeLocal: THREE.Vector3;
   dashCamLocal: THREE.Vector3;
@@ -232,19 +233,25 @@ export async function instantiateGltfCar(
   }> = [];
   let steeringWheel: THREE.Object3D | null = null;
 
+  const interiorNodes: THREE.Object3D[] = [];
+
   clone.traverse((obj) => {
     const nm = obj.name || '';
 
-    // Hide logos, emblems, and license plates to keep cars unbranded
-    if (/emblem|logo|license|badge|khronos/i.test(nm)) {
+    // Hide logos, emblems, license plates, and ultra-high-poly micro-clutter (24k-tri wipers / underhood)
+    if (/emblem|logo|license|badge|khronos|windshieldwipers|hoodinterior/i.test(nm)) {
       obj.visible = false;
       return;
     }
 
-    // Skip deep interior meshes on non-hero traffic/AI cars for phone FPS
-    if (!isHero && /^Interior/i.test(nm) && nm !== 'InteriorSteeringCylinder') {
+    // Track interior meshes so they only render in cockpit/dash views (saves ~25k tris outside!)
+    if (/^Interior/i.test(nm) && nm !== 'InteriorSteeringCylinder') {
+      if (!isHero) {
+        obj.visible = false;
+        return;
+      }
       obj.visible = false;
-      return;
+      interiorNodes.push(obj);
     }
 
     const wClass = classifyWheelNode(nm);
@@ -257,7 +264,8 @@ export async function instantiateGltfCar(
     }
 
     if (obj instanceof THREE.Mesh) {
-      obj.castShadow = castShadow;
+      // High-poly GLB shadow pass uses a fast 12-triangle underbody proxy instead of 213k tris!
+      obj.castShadow = false;
       obj.receiveShadow = isHero;
 
       const origMat = obj.material;
@@ -476,7 +484,24 @@ export async function instantiateGltfCar(
     ...headlightMaterials,
     ...taillightMaterials,
   ]);
-  mergeStaticCarMeshes(modelHolder, excludedStaticNodes, excludedMats, castShadow, isHero);
+  for (const iNode of interiorNodes) {
+    excludedStaticNodes.add(iNode);
+  }
+  mergeStaticCarMeshes(modelHolder, excludedStaticNodes, excludedMats, false, isHero);
+
+  // Add lightweight 12-triangle underbody silhouette box strictly inside the opaque car body
+  // to cast a crisp ground shadow without running 213,347 triangles through the shadow map!
+  if (castShadow) {
+    const shadowProxy = new THREE.Mesh(
+      new THREE.BoxGeometry(spec.width * 0.78, Math.max(0.32, spec.height * 0.36), spec.length * 0.84),
+      new THREE.MeshBasicMaterial({ color: 0x0b0d11 })
+    );
+    shadowProxy.position.set(0, Math.max(0.34, spec.height * 0.34), 0);
+    shadowProxy.castShadow = true;
+    shadowProxy.receiveShadow = false;
+    shadowProxy.userData.ownedGeometry = true;
+    root.add(shadowProxy);
+  }
 
   const exhaustPositions = [
     new THREE.Vector3(-spec.width * 0.24, 0.26, -spec.length * 0.49),
@@ -492,6 +517,7 @@ export async function instantiateGltfCar(
     taillightMaterials,
     wheels,
     steeringWheel,
+    interiorNodes,
     exhaustPositions,
     driverEyeLocal: new THREE.Vector3(spec.width * 0.17, spec.height * 0.78, -0.08),
     dashCamLocal: new THREE.Vector3(spec.width * 0.16, spec.height * 0.76, 0.34),

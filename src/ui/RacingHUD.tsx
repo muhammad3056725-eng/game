@@ -56,7 +56,7 @@ export function RacingHUD({ game }: RacingHUDProps) {
     const h = canvas.height;
     const cx = w / 2;
     const cy = h / 2;
-    const scale = 0.24;
+    const scale = compactHud ? 0.11 : 0.14;
 
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = 'rgba(10, 14, 20, 0.9)';
@@ -68,8 +68,13 @@ export function RacingHUD({ game }: RacingHUDProps) {
     ctx.rotate(hud.playerYaw - Math.PI);
 
     const segs = game.getRoadSegmentsForMinimap();
+    const maxSegDistSq = 450 * 450;
     for (let i = 0; i < segs.length; i++) {
       const s = segs[i];
+      const mx = (s.a.x + s.b.x) * 0.5 - hud.playerX;
+      const mz = (s.a.z + s.b.z) * 0.5 - hud.playerZ;
+      const halfLen = s.length * 0.5 + 120;
+      if (mx * mx + mz * mz > maxSegDistSq + halfLen * halfLen) continue;
       const ax = (s.a.x - hud.playerX) * scale;
       const az = (s.a.z - hud.playerZ) * scale;
       const bx = (s.b.x - hud.playerX) * scale;
@@ -363,8 +368,8 @@ export function RacingHUD({ game }: RacingHUDProps) {
         </div>
       </div>
 
-      {/* Center Messages: Takedown / Countdown / Wrong Way / Drift Score / Event Prompt */}
-      <div className="flex flex-col items-center gap-2">
+      {/* Center Messages: Takedown / Stunts / Countdown + Launch Zone / Slipstream / Wrong Way / Drift Combo */}
+      <div className="flex flex-col items-center gap-1.5">
         {hud.takedownLabel && (
           <div
             className="px-5 py-1.5 bg-amber-500 text-neutral-950 border border-amber-200 text-sm sm:text-base font-extrabold tracking-widest uppercase shadow-lg"
@@ -374,12 +379,47 @@ export function RacingHUD({ game }: RacingHUDProps) {
           </div>
         )}
 
-        {hud.race.active && hud.race.countdown >= 0 && (
+        {hud.stuntLabel && !hud.takedownLabel && (
           <div
-            className="text-6xl sm:text-7xl font-bold text-amber-400 drop-shadow-[0_4px_12px_rgba(0,0,0,0.85)]"
+            className="px-4 py-1 bg-[#0a0d12]/90 border border-cyan-400/75 text-cyan-300 text-xs sm:text-sm font-bold tracking-wider uppercase"
             style={{ fontFamily: 'var(--font-display)' }}
           >
-            {hud.race.countdown === 0 ? 'GO' : hud.race.countdown}
+            {hud.stuntLabel}
+          </div>
+        )}
+
+        {hud.race.active && hud.race.countdown >= 0 && (
+          <div className="flex flex-col items-center gap-1.5">
+            <div
+              className="text-6xl sm:text-7xl font-bold text-amber-400 drop-shadow-[0_4px_12px_rgba(0,0,0,0.85)] leading-none"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              {hud.race.countdown === 0 ? 'GO' : hud.race.countdown}
+            </div>
+            {hud.race.countdown > 0 && (
+              <div className="bg-[#0a0d12]/88 border border-white/15 px-3 py-1 flex flex-col items-center gap-1">
+                <div className="text-[10px] font-mono tracking-wider text-stone-300 uppercase">
+                  Hold Gas in Green Zone for Launch Boost
+                </div>
+                <div className="relative w-36 h-2 bg-white/12 overflow-hidden">
+                  <div className="absolute inset-y-0 left-[52%] w-[42%] bg-emerald-500/35 border-x border-emerald-400/70" />
+                  <div
+                    className={`h-full transition-[width] duration-75 ${
+                      hud.launchReadyPct >= 0.52 && hud.launchReadyPct <= 0.94
+                        ? 'bg-emerald-400'
+                        : 'bg-amber-400'
+                    }`}
+                    style={{ width: `${Math.round(hud.launchReadyPct * 100)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {hud.slipstreamActive && (
+          <div className="px-3 py-0.5 bg-sky-500/20 border border-sky-400/65 text-sky-300 text-[11px] font-bold tracking-widest uppercase">
+            Slipstream Drafting · +Speed &amp; Nitro
           </div>
         )}
 
@@ -392,11 +432,13 @@ export function RacingHUD({ game }: RacingHUDProps) {
           </div>
         )}
 
-        {hud.race.active && (hud.race.currentDrift > 15 || hud.race.raceType === 'drift') && (
-          <div className="bg-[#0a0d12]/82 border border-amber-400/35 px-3 py-1 text-center font-mono tabular-nums">
-            <span className="text-xs text-stone-400 mr-2">Drift</span>
+        {(hud.liveDriftPoints > 30 || (hud.race.active && (hud.race.currentDrift > 15 || hud.race.raceType === 'drift'))) && (
+          <div className="bg-[#0a0d12]/84 border border-amber-400/40 px-3 py-1 text-center font-mono tabular-nums flex items-center gap-2">
+            <span className="text-xs text-stone-300">
+              Drift {hud.driftCombo > 1 ? `x${hud.driftCombo}` : ''}
+            </span>
             <span className="text-sm font-semibold text-amber-400">
-              {hud.race.driftScore + hud.race.currentDrift}
+              {hud.liveDriftPoints > 30 ? hud.liveDriftPoints : hud.race.driftScore + hud.race.currentDrift}
             </span>
           </div>
         )}

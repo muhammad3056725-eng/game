@@ -15,7 +15,12 @@ export class ChaseCamera {
   private currentLook = new THREE.Vector3(0, 1.5, 4);
   private currentYaw = 0;
   private initialized = false;
+  private impactShake = 0;
   private readonly _toCam = new THREE.Vector3();
+
+  public addImpactShake(amount: number): void {
+    this.impactShake = Math.min(0.45, Math.max(this.impactShake, amount));
+  }
 
   private isValidVec(v: THREE.Vector3): boolean {
     return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
@@ -168,11 +173,13 @@ export class ChaseCamera {
       }
     }
 
-    // Subtle high-speed / nitro micro-vibration (disabled at very low FPS to keep car crisp)
-    const shakeAmt =
+    // High-speed / nitro micro-vibration + decaying collision/landing punch
+    this.impactShake = Math.max(0, this.impactShake - safeDt * 1.45);
+    const speedShake =
       safeDt < 0.05
         ? Math.max(0, speedRatio - 0.55) * 0.022 + (body.nitroActive ? 0.032 : 0)
         : 0;
+    const shakeAmt = speedShake + this.impactShake;
     const t = performance.now() * 0.042;
     const shakeX = shakeAmt > 0 ? Math.sin(t) * shakeAmt : 0;
     const shakeY = shakeAmt > 0 ? Math.cos(t * 1.37) * shakeAmt * 0.65 : 0;
@@ -196,8 +203,8 @@ export class ChaseCamera {
     camera.position.set(this.currentPos.x + shakeX, this.currentPos.y + shakeY, this.currentPos.z);
     camera.lookAt(this.currentLook);
 
-    // Dynamic FOV widening with speed + thrilling nitro punch
-    const nitroFov = body.nitroActive ? 9 : 0;
+    // Dynamic FOV widening with speed + thrilling nitro/slipstream/launch punch
+    const nitroFov = body.nitroActive ? 9 : body.slipstreamActive ? 4 : 0;
     const targetFov = (isClose ? 62 : 60) + speedRatio * 14 + nitroFov;
     const currentFov = Number.isFinite(camera.fov) ? camera.fov : 60;
     const nextFov = damp(currentFov, targetFov, body.nitroActive ? 8 : 6, safeDt);

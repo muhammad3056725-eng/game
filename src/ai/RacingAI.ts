@@ -45,7 +45,8 @@ export class RacingAI {
     totalLaps: number,
     elapsedMs: number,
     dt: number,
-    laneOffset: number
+    laneOffset: number,
+    paceMul = 1.0
   ): VehicleControlInput {
     const out = emptyVehicleInput();
     if (this.finished || waypoints.length === 0) {
@@ -114,7 +115,7 @@ export class RacingAI {
     const ang2 = Math.atan2(next.x - activeWp.x, next.z - activeWp.z);
     const turnSharpness = Math.abs(normalizeAngle(ang2 - ang1));
 
-    let targetSpeedKmh = 215 * tune.speedFactor;
+    let targetSpeedKmh = 215 * tune.speedFactor * clamp(paceMul, 0.9, 1.1);
     if (dist < 42 && turnSharpness > 0.45) {
       targetSpeedKmh = Math.max(68, (150 - turnSharpness * 75) / tune.brakeEarly);
     }

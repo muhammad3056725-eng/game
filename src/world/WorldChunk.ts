@@ -2,33 +2,34 @@ import * as THREE from 'three';
 import { CHUNK_SIZE } from '../game/GameConfig';
 import { RegionId } from '../game/types';
 import { ProceduralTexturePack } from '../utils/ProceduralTextures';
-import { mulberry32 } from '../utils/MathUtils';
+import { clamp, mulberry32, smoothstep } from '../utils/MathUtils';
 import { CollisionSystem } from '../physics/CollisionSystem';
+import { MapModelCatalog } from './GltfMapLoader';
 import { RoadNetwork } from './RoadNetwork';
 import { TerrainSystem } from './Terrain';
 
 export interface WorldMaterials {
   asphalt: THREE.MeshStandardMaterial;
-  dirtRoad: THREE.MeshStandardMaterial;
+  dirtRoad: THREE.MeshLambertMaterial;
   bridge: THREE.MeshStandardMaterial;
-  concrete: THREE.MeshStandardMaterial;
+  concrete: THREE.MeshLambertMaterial;
   glassTower: THREE.MeshStandardMaterial;
   concreteBuilding: THREE.MeshStandardMaterial;
-  warehouse: THREE.MeshStandardMaterial;
+  warehouse: THREE.MeshLambertMaterial;
   lampPost: THREE.MeshStandardMaterial;
   lampBulb: THREE.MeshStandardMaterial;
-  trunk: THREE.MeshStandardMaterial;
-  foliage: THREE.MeshStandardMaterial;
-  rock: THREE.MeshStandardMaterial;
-  containerRed: THREE.MeshStandardMaterial;
-  containerBlue: THREE.MeshStandardMaterial;
-  containerAmber: THREE.MeshStandardMaterial;
-  terrain: THREE.MeshStandardMaterial;
+  trunk: THREE.MeshLambertMaterial;
+  foliage: THREE.MeshLambertMaterial;
+  rock: THREE.MeshLambertMaterial;
+  containerRed: THREE.MeshLambertMaterial;
+  containerBlue: THREE.MeshLambertMaterial;
+  containerAmber: THREE.MeshLambertMaterial;
+  terrain: THREE.MeshLambertMaterial;
   neonAmber: THREE.MeshStandardMaterial;
   neonCyan: THREE.MeshStandardMaterial;
   chevronRed: THREE.MeshStandardMaterial;
-  terracotta: THREE.MeshStandardMaterial;
-  woodDark: THREE.MeshStandardMaterial;
+  terracotta: THREE.MeshLambertMaterial;
+  woodDark: THREE.MeshLambertMaterial;
   steelLight: THREE.MeshStandardMaterial;
 }
 
@@ -85,39 +86,27 @@ export function createWorldMaterials(textures: ProceduralTexturePack): WorldMate
     asphalt: new THREE.MeshStandardMaterial({
       map: textures.roadSurfaceMap,
       roughnessMap: textures.asphaltRoughness,
-      bumpMap: textures.asphaltBump,
-      bumpScale: 0.08,
       roughness: 0.92,
       metalness: 0.0,
       envMapIntensity: 0.16,
       polygonOffset: true,
       polygonOffsetFactor: -1,
     }),
-    dirtRoad: new THREE.MeshStandardMaterial({
+    dirtRoad: new THREE.MeshLambertMaterial({
       map: textures.dirtRoadMap,
-      bumpMap: textures.terrainDetailBump,
-      bumpScale: 0.14,
-      roughness: 0.97,
-      metalness: 0.0,
-      envMapIntensity: 0.12,
       polygonOffset: true,
       polygonOffsetFactor: -1,
     }),
     bridge: new THREE.MeshStandardMaterial({
       map: textures.roadSurfaceMap,
-      bumpMap: textures.asphaltBump,
-      bumpScale: 0.06,
       roughness: 0.88,
       metalness: 0.02,
-      envMapIntensity: 0.18,
+      envMapIntensity: 0.14,
       polygonOffset: true,
       polygonOffsetFactor: -1,
     }),
-    concrete: new THREE.MeshStandardMaterial({
+    concrete: new THREE.MeshLambertMaterial({
       map: textures.concreteMap,
-      roughness: 0.92,
-      metalness: 0.0,
-      envMapIntensity: 0.18,
     }),
     glassTower: new THREE.MeshStandardMaterial({
       map: textures.buildingGlassMap,
@@ -135,19 +124,16 @@ export function createWorldMaterials(textures: ProceduralTexturePack): WorldMate
       emissiveIntensity: 0.16,
       metalness: 0.05,
       roughness: 0.85,
-      envMapIntensity: 0.25,
+      envMapIntensity: 0.2,
     }),
-    warehouse: new THREE.MeshStandardMaterial({
+    warehouse: new THREE.MeshLambertMaterial({
       map: textures.warehouseMap,
-      metalness: 0.22,
-      roughness: 0.78,
-      envMapIntensity: 0.25,
     }),
     lampPost: new THREE.MeshStandardMaterial({
       color: 0x353942,
       metalness: 0.65,
       roughness: 0.42,
-      envMapIntensity: 0.4,
+      envMapIntensity: 0.35,
     }),
     lampBulb: new THREE.MeshStandardMaterial({
       color: 0xffe8c2,
@@ -155,37 +141,27 @@ export function createWorldMaterials(textures: ProceduralTexturePack): WorldMate
       emissiveIntensity: 0.45,
       roughness: 0.2,
     }),
-    trunk: new THREE.MeshStandardMaterial({
+    trunk: new THREE.MeshLambertMaterial({
       color: 0x4a3525,
-      roughness: 0.96,
-      metalness: 0.0,
-      envMapIntensity: 0.12,
     }),
-    foliage: new THREE.MeshStandardMaterial({
+    foliage: new THREE.MeshLambertMaterial({
       color: 0xffffff,
-      roughness: 0.9,
-      metalness: 0.0,
-      envMapIntensity: 0.16,
     }),
-    rock: new THREE.MeshStandardMaterial({
-      color: 0x6f7276,
-      bumpMap: textures.terrainDetailBump,
-      bumpScale: 0.28,
-      roughness: 0.94,
-      metalness: 0.0,
-      envMapIntensity: 0.15,
+    rock: new THREE.MeshLambertMaterial({
+      color: 0x7c7b77,
     }),
-    containerRed: new THREE.MeshStandardMaterial({ color: 0x9e322a, roughness: 0.72, metalness: 0.15, envMapIntensity: 0.22 }),
-    containerBlue: new THREE.MeshStandardMaterial({ color: 0x264e70, roughness: 0.72, metalness: 0.15, envMapIntensity: 0.22 }),
-    containerAmber: new THREE.MeshStandardMaterial({ color: 0xb87a24, roughness: 0.72, metalness: 0.15, envMapIntensity: 0.22 }),
-    terrain: new THREE.MeshStandardMaterial({
+    containerRed: new THREE.MeshLambertMaterial({
+      color: 0x9e322a,
+    }),
+    containerBlue: new THREE.MeshLambertMaterial({
+      color: 0x264e70,
+    }),
+    containerAmber: new THREE.MeshLambertMaterial({
+      color: 0xb87a24,
+    }),
+    terrain: new THREE.MeshLambertMaterial({
       map: textures.grassMap,
-      bumpMap: textures.terrainDetailBump,
-      bumpScale: 0.22,
       vertexColors: true,
-      roughness: 0.96,
-      metalness: 0.0,
-      envMapIntensity: 0.12,
     }),
     neonAmber: new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
@@ -205,15 +181,13 @@ export function createWorldMaterials(textures: ProceduralTexturePack): WorldMate
       emissiveIntensity: 0.35,
       roughness: 0.4,
     }),
-    terracotta: new THREE.MeshStandardMaterial({
-      color: 0xa64b2a,
-      roughness: 0.86,
-      metalness: 0.02,
+    terracotta: new THREE.MeshLambertMaterial({
+      map: textures.terracottaTileMap,
+      color: 0xd97450,
     }),
-    woodDark: new THREE.MeshStandardMaterial({
-      color: 0x5c3d28,
-      roughness: 0.92,
-      metalness: 0.0,
+    woodDark: new THREE.MeshLambertMaterial({
+      map: textures.timberPlankMap,
+      color: 0x8b6243,
     }),
     steelLight: new THREE.MeshStandardMaterial({
       color: 0xc2c8d1,
@@ -225,9 +199,12 @@ export function createWorldMaterials(textures: ProceduralTexturePack): WorldMate
 
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
+const _cliffCol = new THREE.Color(0x6d6c67);
+const _redCliffCol = new THREE.Color(0xa6583b);
+const _snowCol = new THREE.Color(0xe5edf5);
 
 /**
- * Fully instanced WorldChunk — reduces draw calls from 400+ down to ~6-10 per chunk while boosting realism!
+ * High-performance WorldChunk with single-pass terrain height grid & 100% sculpted GLB architecture/trees.
  */
 export class WorldChunk {
   public readonly cx: number;
@@ -247,7 +224,8 @@ export class WorldChunk {
     terrain: TerrainSystem,
     materials: WorldMaterials,
     sharedGeos: SharedChunkGeometries,
-    collisions: CollisionSystem
+    collisions: CollisionSystem,
+    catalog?: MapModelCatalog | null
   ) {
     this.cx = cx;
     this.cz = cz;
@@ -260,7 +238,9 @@ export class WorldChunk {
     const rng = mulberry32(((cx + 500) * 73856093) ^ ((cz + 500) * 19349663));
 
     this.buildTerrainPatch(worldX0, worldZ0, terrain, roads, materials);
-    this.populateInstancedProps(worldX0, worldZ0, roads, terrain, materials, sharedGeos, collisions, rng);
+    this.populateInstancedProps(worldX0, worldZ0, roads, terrain, materials, sharedGeos, collisions, rng, catalog);
+    this.group.matrixAutoUpdate = false;
+    this.group.updateMatrix();
   }
 
   private buildTerrainPatch(
@@ -270,42 +250,84 @@ export class WorldChunk {
     roads: RoadNetwork,
     materials: WorldMaterials
   ): void {
-    const segs = 12;
+    const segs = 32;
+    const cols = segs + 1;
+    const step = CHUNK_SIZE / segs;
     const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, segs, segs);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position as THREE.BufferAttribute;
-    const colors = new Float32Array(pos.count * 3);
+    const heights = new Float32Array(cols * cols);
 
-    for (let i = 0; i < pos.count; i++) {
-      const wx = x0 + CHUNK_SIZE * 0.5 + pos.getX(i);
-      const wz = z0 + CHUNK_SIZE * 0.5 + pos.getZ(i);
-      const h = terrain.getHeightAt(wx, wz);
-      pos.setY(i, h - 0.05);
-
-      const reg = roads.getRegionAt(wx, wz);
-      if (h < -0.4) {
-        _color.setHex(0xb8a378); // sunlit coastal seabed
-      } else if (reg === 'downtown') {
-        _color.setHex(0x4b4f56); // urban plaza stone
-      } else if (reg === 'industrial') {
-        _color.setHex(0x5a5b58); // industrial gravel yard
-      } else if (reg === 'coastal') {
-        _color.setHex(h < 2.6 ? 0xdec89c : h > 11 ? 0x8f8878 : 0x5c7548); // sandy cove, limestone cliff, maquis
-      } else if (reg === 'mountain') {
-        if (h > 31) _color.setHex(0xdce5ee); // snow-dusted alpine peaks!
-        else if (h > 22) _color.setHex(0x888b8d); // limestone alpine ridge
-        else if (h > 13) _color.setHex(0x5e6e4f); // high alpine meadow
-        else _color.setHex(0x3a5532); // deep conifer forest floor
-      } else {
-        // Countryside: patchwork of lush pastures & sunlit golden wheat fields
-        const fieldNoise = Math.sin(wx * 0.018) * Math.cos(wz * 0.016);
-        _color.setHex(fieldNoise > 0.25 ? 0x9b8c49 : 0x58773c);
+    for (let iz = 0; iz < cols; iz++) {
+      const wz = z0 + iz * step;
+      for (let ix = 0; ix < cols; ix++) {
+        const wx = x0 + ix * step;
+        const h = terrain.getHeightAt(wx, wz);
+        const rw = roads.getRoadElevationBlend(wx, wz).weight;
+        heights[iz * cols + ix] = h;
+        // Under roads, sink terrain 9cm to eliminate z-fighting; off-road, match exact physics height!
+        pos.setY(iz * cols + ix, h - 0.09 * rw);
       }
+    }
 
-      const shade = 0.88 + Math.sin(wx * 0.06) * Math.cos(wz * 0.06) * 0.12;
-      colors[i * 3] = _color.r * shade;
-      colors[i * 3 + 1] = _color.g * shade;
-      colors[i * 3 + 2] = _color.b * shade;
+    const colors = new Float32Array(pos.count * 3);
+    const twoStep = step * 2;
+    for (let iz = 0; iz < cols; iz++) {
+      const wz = z0 + iz * step;
+      const izPrev = iz > 0 ? iz - 1 : 0;
+      const izNext = iz < segs ? iz + 1 : segs;
+      for (let ix = 0; ix < cols; ix++) {
+        const wx = x0 + ix * step;
+        const idx = iz * cols + ix;
+        const h = heights[idx];
+
+        const ixPrev = ix > 0 ? ix - 1 : 0;
+        const ixNext = ix < segs ? ix + 1 : segs;
+        const dhx = heights[iz * cols + ixNext] - heights[iz * cols + ixPrev];
+        const dhz = heights[izNext * cols + ix] - heights[izPrev * cols + ix];
+        const ny = twoStep / Math.hypot(dhx, twoStep, dhz);
+        const cliffMask = clamp((0.89 - ny) * 5.2, 0, 1);
+
+        const reg = roads.getRegionAt(wx, wz);
+        const isRedRockMesa = wx < -460 && wz < -340;
+        if (h < -0.3) {
+          _color.setHex(0xb8a378); // sandy ocean / riverbed
+        } else if (reg === 'downtown') {
+          _color.setHex(0x4b4f56); // urban plaza stone
+        } else if (reg === 'industrial') {
+          _color.setHex(0x5a5b58); // industrial port gravel
+        } else if (reg === 'coastal') {
+          _color.setHex(h < 2.2 ? 0xe0c898 : h > 11 ? 0x8d8677 : 0x567244);
+        } else if (reg === 'mountain') {
+          if (h > 42) _color.setHex(0xe2ebf4); // glacier snow peak
+          else if (h > 30) _color.setHex(0x888b8d); // alpine granite scree
+          else if (h > 17) _color.setHex(0x576b48); // alpine meadow
+          else _color.setHex(0x375230); // deep conifer forest moss
+        } else if (isRedRockMesa) {
+          // Red-Rock Canyon & Terraced Sandstone Mesas
+          if (h > 18) _color.setHex(0xb86646);
+          else if (h > 9) _color.setHex(0xc87f54);
+          else _color.setHex(0x9a7a52);
+        } else {
+          // Countryside agricultural patchwork
+          const fieldNoise = Math.sin(wx * 0.012) * Math.cos(wz * 0.011);
+          const furrow = fieldNoise > 0.15 ? Math.sin(wx * 0.25) * 0.045 : 0;
+          _color.setHex(fieldNoise > 0.15 ? 0xa38e48 : 0x53753a);
+          _color.offsetHSL(0, 0, furrow);
+        }
+
+        if (cliffMask > 0.04 && h > 0.5) {
+          _color.lerp(isRedRockMesa ? _redCliffCol : _cliffCol, cliffMask * 0.85);
+        }
+        if (h > 38 && ny > 0.82 && reg === 'mountain') {
+          _color.lerp(_snowCol, smoothstep(38, 46, h) * 0.88);
+        }
+
+        const shade = 0.89 + Math.sin(wx * 0.045) * Math.cos(wz * 0.045) * 0.11;
+        colors[idx * 3] = _color.r * shade;
+        colors[idx * 3 + 1] = _color.g * shade;
+        colors[idx * 3 + 2] = _color.b * shade;
+      }
     }
 
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -354,18 +376,28 @@ export class WorldChunk {
     materials: WorldMaterials,
     shared: SharedChunkGeometries,
     collisions: CollisionSystem,
-    rng: () => number
+    rng: () => number,
+    catalog?: MapModelCatalog | null
   ): void {
-    const glassM: THREE.Matrix4[] = [];
-    const concBldgM: THREE.Matrix4[] = [];
-    const roofM: THREE.Matrix4[] = [];
-    const neonAmberM: THREE.Matrix4[] = [];
-    const neonCyanM: THREE.Matrix4[] = [];
-    const warehouseM: THREE.Matrix4[] = [];
+    const glbTowerSpireM: THREE.Matrix4[] = [];
+    const glbGlassTowerM: THREE.Matrix4[] = [];
+    const glbMidriseM: THREE.Matrix4[] = [];
+    const glbHangarM: THREE.Matrix4[] = [];
+    const glbVillaM: THREE.Matrix4[] = [];
+    const glbChaletM: THREE.Matrix4[] = [];
+    const glbBarnM: THREE.Matrix4[] = [];
     const contRedM: THREE.Matrix4[] = [];
     const contBlueM: THREE.Matrix4[] = [];
     const contAmberM: THREE.Matrix4[] = [];
+    const stackM: THREE.Matrix4[] = [];
+
     const rockM: THREE.Matrix4[] = [];
+    const glbPineM: THREE.Matrix4[] = [];
+    const glbOakM: THREE.Matrix4[] = [];
+    const glbPalmM: THREE.Matrix4[] = [];
+    const glbCypressM: THREE.Matrix4[] = [];
+
+    // Fallback arrays used ONLY briefly before GLBs finish async boot
     const trunkM: THREE.Matrix4[] = [];
     const pineLowM: THREE.Matrix4[] = [];
     const pineLowC: THREE.Color[] = [];
@@ -373,11 +405,19 @@ export class WorldChunk {
     const pineUpC: THREE.Color[] = [];
     const roundM: THREE.Matrix4[] = [];
     const roundC: THREE.Color[] = [];
-    const cypressM: THREE.Matrix4[] = [];
-    const terracottaRoofM: THREE.Matrix4[] = [];
-    const woodRoofM: THREE.Matrix4[] = [];
-    const siloM: THREE.Matrix4[] = [];
-    const stackM: THREE.Matrix4[] = [];
+
+    const hasGlbPine = Boolean(catalog && catalog.pineTree.length > 0);
+    const hasGlbOak = Boolean(catalog && catalog.deciduousTree.length > 0);
+    const hasGlbPalm = Boolean(catalog && catalog.palmTree.length > 0);
+    const hasGlbCypress = Boolean(catalog && catalog.cypressTree.length > 0);
+    const hasGlbRock = Boolean(catalog && catalog.graniteCrag.length > 0);
+    const hasGlbTower = Boolean(catalog && catalog.towerSpire.length > 0);
+    const hasGlbGlassTower = Boolean(catalog && catalog.glassTower.length > 0);
+    const hasGlbMidrise = Boolean(catalog && catalog.midrisePlaza.length > 0);
+    const hasGlbHangar = Boolean(catalog && catalog.hangar.length > 0);
+    const hasGlbVilla = Boolean(catalog && catalog.villa.length > 0);
+    const hasGlbChalet = Boolean(catalog && catalog.chalet.length > 0);
+    const hasGlbBarn = Boolean(catalog && catalog.barn.length > 0);
 
     const addBoxCollider = (x: number, z: number, w: number, d: number, kind: string) => {
       const id = `${this.key}_${this.colliderIds.length}`;
@@ -392,7 +432,16 @@ export class WorldChunk {
       });
     };
 
-    const pushBox = (arr: THREE.Matrix4[], x: number, y: number, z: number, sx: number, sy: number, sz: number, ry = 0) => {
+    const pushBox = (
+      arr: THREE.Matrix4[],
+      x: number,
+      y: number,
+      z: number,
+      sx: number,
+      sy: number,
+      sz: number,
+      ry = 0
+    ) => {
       _dummy.position.set(x, y, z);
       _dummy.rotation.set(0, ry, 0);
       _dummy.scale.set(sx, sy, sz);
@@ -410,13 +459,38 @@ export class WorldChunk {
       );
 
     const pushTree = (x: number, y: number, z: number, scale: number, isPine: boolean) => {
-      // Sink trunk slightly below slope surface so it never floats on hillsides
+      if (isPine && hasGlbPine) {
+        pushBox(
+          glbPineM,
+          x,
+          y - 0.15,
+          z,
+          scale * 1.08,
+          scale * (0.95 + rng() * 0.35),
+          scale * 1.08,
+          rng() * Math.PI * 2
+        );
+        return;
+      }
+      if (!isPine && hasGlbOak) {
+        pushBox(
+          glbOakM,
+          x,
+          y - 0.15,
+          z,
+          scale * 1.05,
+          scale * (0.92 + rng() * 0.28),
+          scale * 1.05,
+          rng() * Math.PI * 2
+        );
+        return;
+      }
       pushBox(trunkM, x, y + 1.45 * scale, z, scale, 4.6 * scale, scale, rng() * Math.PI * 2);
       if (isPine) {
         const tint = rng() > 0.5 ? 0x294b2e : 0x345b36;
         _dummy.position.set(x, y + 4.8 * scale, z);
         _dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-        _dummy.scale.set(scale * (0.9 + rng() * 0.2), scale * (0.95 + rng() * 0.25), scale * (0.9 + rng() * 0.2));
+        _dummy.scale.set(scale * 0.95, scale * 1.05, scale * 0.95);
         _dummy.updateMatrix();
         pineLowM.push(_dummy.matrix.clone());
         pineLowC.push(new THREE.Color(tint));
@@ -430,7 +504,7 @@ export class WorldChunk {
         const tint = rng() > 0.5 ? 0x4b7434 : 0x5c853f;
         _dummy.position.set(x, y + 4.7 * scale, z);
         _dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-        _dummy.scale.set(scale * (0.9 + rng() * 0.25), scale * (0.85 + rng() * 0.25), scale * (0.9 + rng() * 0.25));
+        _dummy.scale.set(scale, scale * 0.92, scale);
         _dummy.updateMatrix();
         roundM.push(_dummy.matrix.clone());
         roundC.push(new THREE.Color(tint));
@@ -438,165 +512,216 @@ export class WorldChunk {
     };
 
     if (this.region === 'downtown') {
-      for (let lx = 20; lx < CHUNK_SIZE; lx += 40) {
-        for (let lz = 20; lz < CHUNK_SIZE; lz += 40) {
+      // Sculpted architectural towers on clean block grid
+      for (let lx = 24; lx < CHUNK_SIZE; lx += 44) {
+        for (let lz = 24; lz < CHUNK_SIZE; lz += 44) {
           const wx = x0 + lx;
           const wz = z0 + lz;
-          if (roads.isOnRoadOrShoulder(wx, wz, 15.5)) continue;
-          if (Math.hypot(wx - 58, wz - 22) < 22) continue;
+          const w = 21 + rng() * 13;
+          const d = 21 + rng() * 13;
+          if (roads.isOnRoadOrShoulder(wx, wz, Math.max(w, d) * 0.5 + 4.2)) continue;
+          if (Math.hypot(wx - 58, wz - 22) < 24) continue;
 
-          const w = 18 + rng() * 14;
-          const d = 18 + rng() * 14;
           const baseH = getMinGroundY(wx, wz, w * 0.5, d * 0.5) - 0.5;
-          const distCenter = Math.hypot(wx, wz);
-          const isTall = distCenter < 165 && rng() > 0.25;
-          const h = (isTall ? 40 + rng() * 72 : 16 + rng() * 28) + 0.5;
+          if (baseH < -0.8) continue;
 
-          pushBox(rng() > 0.35 ? glassM : concBldgM, wx, baseH + h * 0.5, wz, w, h, d);
-          const roofH = 2.2 + rng() * 3.4;
-          pushBox(roofM, wx, baseH + h + roofH * 0.5, wz, w * 0.7, roofH, d * 0.7);
-          if (isTall && rng() > 0.45) {
-            pushBox(rng() > 0.5 ? neonAmberM : neonCyanM, wx, baseH + h - 2.2, wz, w + 0.3, 0.7, d + 0.3);
+          const distCenter = Math.hypot(wx, wz);
+          const isTall = distCenter < 220 && rng() > 0.22;
+          const h = (isTall ? 46 + rng() * 76 : 18 + rng() * 28) + 0.5;
+          const rot = Math.floor(rng() * 4) * (Math.PI / 2);
+
+          const roll = rng();
+          if (isTall && roll > 0.45 && hasGlbTower) {
+            pushBox(glbTowerSpireM, wx, baseH, wz, w, h, d, rot);
+          } else if (roll > 0.2 && hasGlbGlassTower) {
+            pushBox(glbGlassTowerM, wx, baseH, wz, w, h, d, rot);
+          } else if (hasGlbMidrise) {
+            pushBox(glbMidriseM, wx, baseH, wz, w, Math.min(h, 36), d, rot);
           }
           addBoxCollider(wx, wz, w, d, 'building');
         }
       }
     } else if (this.region === 'industrial') {
       for (let i = 0; i < 6; i++) {
-        const wx = x0 + 18 + rng() * (CHUNK_SIZE - 36);
-        const wz = z0 + 18 + rng() * (CHUNK_SIZE - 36);
-        if (roads.isOnRoadOrShoulder(wx, wz, 16)) continue;
-        if (Math.hypot(wx - 405, wz - 102) < 22) continue;
+        const wx = x0 + 22 + rng() * (CHUNK_SIZE - 44);
+        const wz = z0 + 22 + rng() * (CHUNK_SIZE - 44);
+        if (Math.hypot(wx - 840, wz - 145) < 26) continue;
         const centerH = terrain.getHeightAt(wx, wz);
         if (centerH < -0.5) continue;
 
         if (rng() > 0.42) {
-          const w = 22 + rng() * 18;
-          const d = 14 + rng() * 12;
+          const w = 26 + rng() * 18;
+          const d = 18 + rng() * 14;
+          if (roads.isOnRoadOrShoulder(wx, wz, Math.max(w, d) * 0.5 + 4.0)) continue;
           const baseH = getMinGroundY(wx, wz, w * 0.5, d * 0.5) - 0.6;
-          const h = 9 + rng() * 7 + (centerH - baseH);
-          pushBox(warehouseM, wx, baseH + h * 0.5, wz, w, h, d);
-          if (rng() > 0.55) {
-            pushBox(stackM, wx + w * 0.35, baseH + 13.5, wz, 0.85, 29, 0.85);
+          if (baseH < -0.8) continue;
+          const h = 11 + rng() * 8 + (centerH - baseH);
+          const rot = Math.floor(rng() * 2) * (Math.PI / 2);
+
+          if (hasGlbHangar) {
+            pushBox(glbHangarM, wx, baseH, wz, w, h, d, rot);
+          }
+          if (rng() > 0.62) {
+            pushBox(stackM, wx + w * 0.36, baseH + 15, wz, 0.9, 32, 0.9);
           }
           addBoxCollider(wx, wz, w, d, 'warehouse');
         } else {
+          if (roads.isOnRoadOrShoulder(wx, wz, 13)) continue;
           const stack = 1 + Math.floor(rng() * 3);
-          const baseH = getMinGroundY(wx, wz, 6, 2.1) - 0.25;
+          const baseH = getMinGroundY(wx, wz, 6, 2.2) - 0.25;
+          if (baseH < -0.8) continue;
           const targetArr = [contRedM, contBlueM, contAmberM][i % 3];
           for (let s = 0; s < stack; s++) {
-            pushBox(targetArr, wx, baseH + 1.6 + s * 3.2, wz, 12, 3.2, 4.2);
+            pushBox(targetArr, wx, baseH + 1.6 + s * 3.2, wz, 12, 3.1, 4.2);
           }
           addBoxCollider(wx, wz, 12, 4.2, 'container');
         }
       }
     } else if (this.region === 'coastal') {
-      for (let i = 0; i < 18; i++) {
-        const wx = x0 + 10 + rng() * (CHUNK_SIZE - 20);
-        const wz = z0 + 10 + rng() * (CHUNK_SIZE - 20);
+      for (let i = 0; i < 20; i++) {
+        const wx = x0 + 12 + rng() * (CHUNK_SIZE - 24);
+        const wz = z0 + 12 + rng() * (CHUNK_SIZE - 24);
         const centerH = terrain.getHeightAt(wx, wz);
-        if (centerH < 0.25 || roads.isOnRoadOrShoulder(wx, wz, 13)) continue;
+        if (centerH < 0.3 || roads.isOnRoadOrShoulder(wx, wz, 14)) continue;
 
-        if (rng() > 0.78 && centerH > 2.2) {
-          const w = 11 + rng() * 6;
-          const d = 9 + rng() * 5;
+        if (rng() > 0.84 && centerH > 2.4 && hasGlbVilla) {
+          const w = 13 + rng() * 6;
+          const d = 11 + rng() * 5;
           const baseH = getMinGroundY(wx, wz, w * 0.5, d * 0.5) - 0.8;
-          const h = 5.5 + rng() * 3.5 + (centerH - baseH);
-          pushBox(concBldgM, wx, baseH + h * 0.5, wz, w, h, d);
-          pushBox(terracottaRoofM, wx, baseH + h + 1.7, wz, w * 0.96, 3.4, d * 0.96);
+          const h = 7.2 + rng() * 3.5 + (centerH - baseH);
+          pushBox(glbVillaM, wx, baseH, wz, w, h, d, rng() * Math.PI * 2);
           addBoxCollider(wx, wz, w, d, 'villa');
-        } else if (rng() > 0.5) {
-          const r = 2.8 + rng() * 5.8;
-          _dummy.position.set(wx, centerH - r * 0.05, wz);
-          _dummy.rotation.set(rng() * 0.5, rng() * Math.PI, rng() * 0.5);
-          _dummy.scale.set(r * 1.3, r * 0.78, r * 1.05);
+        } else if (rng() > 0.55) {
+          const r = 3.2 + rng() * 6.5;
+          _dummy.position.set(wx, centerH - r * 0.14, wz);
+          _dummy.rotation.set(rng() * 0.35, rng() * Math.PI, rng() * 0.35);
+          _dummy.scale.set(r * 1.3, r * 0.85, r * 1.08);
           _dummy.updateMatrix();
           rockM.push(_dummy.matrix.clone());
-        } else if (rng() > 0.4) {
-          const sc = 0.85 + rng() * 0.55;
-          pushBox(cypressM, wx, centerH + 3.8 * sc, wz, sc, sc * 1.08, sc, rng() * Math.PI);
+        } else if (centerH < 6.0 && hasGlbPalm) {
+          const sc = 0.95 + rng() * 0.55;
+          pushBox(glbPalmM, wx, centerH - 0.2, wz, sc, sc, sc, rng() * Math.PI * 2);
+        } else if (rng() > 0.45 && hasGlbCypress) {
+          const sc = 0.95 + rng() * 0.55;
+          pushBox(glbCypressM, wx, centerH - 0.15, wz, sc, sc * 1.1, sc, rng() * Math.PI);
         } else {
-          pushTree(wx, centerH, wz, 0.88 + rng() * 0.45, false);
+          pushTree(wx, centerH, wz, 0.92 + rng() * 0.45, false);
         }
       }
     } else if (this.region === 'mountain') {
-      for (let i = 0; i < 30; i++) {
-        const wx = x0 + 8 + rng() * (CHUNK_SIZE - 16);
-        const wz = z0 + 8 + rng() * (CHUNK_SIZE - 16);
-        const centerH = terrain.getHeightAt(wx, wz);
-        if (centerH < 0 || roads.isOnRoadOrShoulder(wx, wz, 12)) continue;
-
-        if (i === 0 && rng() > 0.58 && centerH > 6 && centerH < 24) {
-          const w = 10;
-          const d = 8.5;
-          const baseH = getMinGroundY(wx, wz, w * 0.5, d * 0.5) - 1.2;
-          const h = 5.4 + (centerH - baseH);
-          pushBox(concBldgM, wx, baseH + h * 0.5, wz, w, h, d);
-          pushBox(woodRoofM, wx, baseH + h + 2.1, wz, w * 1.05, 4.2, d * 1.05);
-          addBoxCollider(wx, wz, w, d, 'chalet');
-        } else if (rng() > 0.72 || centerH > 27) {
-          const r = 3.5 + rng() * 7.2;
-          _dummy.position.set(wx, centerH - r * 0.12, wz);
-          _dummy.rotation.set(rng() * 0.4, rng() * Math.PI, rng() * 0.4);
-          _dummy.scale.set(r * 1.35, r * (centerH > 26 ? 1.3 : 0.9), r * 1.15);
-          _dummy.updateMatrix();
-          rockM.push(_dummy.matrix.clone());
-        } else {
-          pushTree(wx, centerH, wz, 0.9 + rng() * 0.72, true);
-        }
-      }
-    } else {
-      for (let i = 0; i < 22; i++) {
+      for (let i = 0; i < 28; i++) {
         const wx = x0 + 10 + rng() * (CHUNK_SIZE - 20);
         const wz = z0 + 10 + rng() * (CHUNK_SIZE - 20);
         const centerH = terrain.getHeightAt(wx, wz);
-        if (centerH < 0.1 || roads.isOnRoadOrShoulder(wx, wz, 12)) continue;
+        if (centerH < 0.2 || roads.isOnRoadOrShoulder(wx, wz, 13)) continue;
 
-        if (i === 0 && rng() > 0.32) {
-          const baseH = getMinGroundY(wx, wz, 7, 5) - 0.8;
-          const h = 7 + (centerH - baseH);
-          pushBox(contRedM, wx, baseH + h * 0.5, wz, 14, h, 10);
-          pushBox(woodRoofM, wx, baseH + h + 1.6, wz, 14.5, 3.6, 10.6);
-          pushBox(siloM, wx + 9.2, baseH + 6.0, wz, 1, 14, 1);
-          addBoxCollider(wx, wz, 14, 10, 'barn');
-        } else if (rng() > 0.82) {
-          const r = 1.6 + rng() * 2.2;
-          _dummy.position.set(wx, centerH - r * 0.08, wz);
-          _dummy.rotation.set(0, rng() * Math.PI, 0);
-          _dummy.scale.set(r * 1.3, r * 0.7, r);
+        if (i === 0 && rng() > 0.52 && centerH > 7 && centerH < 34 && hasGlbChalet) {
+          const w = 12;
+          const d = 11;
+          const baseH = getMinGroundY(wx, wz, w * 0.5, d * 0.5) - 1.1;
+          const h = 8.4 + (centerH - baseH);
+          pushBox(glbChaletM, wx, baseH, wz, w, h, d, rng() * Math.PI * 2);
+          addBoxCollider(wx, wz, w, d, 'chalet');
+        } else if (rng() > 0.68 || centerH > 34) {
+          const r = 3.8 + rng() * 8.5;
+          _dummy.position.set(wx, centerH - r * 0.18, wz);
+          _dummy.rotation.set(rng() * 0.35, rng() * Math.PI, rng() * 0.35);
+          _dummy.scale.set(r * 1.38, r * (centerH > 30 ? 1.4 : 0.95), r * 1.15);
           _dummy.updateMatrix();
           rockM.push(_dummy.matrix.clone());
         } else {
-          pushTree(wx, centerH, wz, 0.88 + rng() * 0.5, rng() > 0.65);
+          pushTree(wx, centerH, wz, 0.95 + rng() * 0.72, true);
+        }
+      }
+    } else {
+      // Countryside & Red-Rock Rally Canyon
+      for (let i = 0; i < 22; i++) {
+        const wx = x0 + 12 + rng() * (CHUNK_SIZE - 24);
+        const wz = z0 + 12 + rng() * (CHUNK_SIZE - 24);
+        const centerH = terrain.getHeightAt(wx, wz);
+        if (centerH < 0.2 || roads.isOnRoadOrShoulder(wx, wz, 13)) continue;
+        const inRedRock = wx < -500 && wz < -380;
+
+        if (i === 0 && !inRedRock && rng() > 0.38 && hasGlbBarn) {
+          const w = 16;
+          const d = 13;
+          const baseH = getMinGroundY(wx, wz, w * 0.5, d * 0.5) - 0.8;
+          const h = 10.5 + (centerH - baseH);
+          pushBox(glbBarnM, wx, baseH, wz, w, h, d, Math.floor(rng() * 4) * (Math.PI / 2));
+          addBoxCollider(wx, wz, w, d, 'barn');
+        } else if (rng() > (inRedRock ? 0.35 : 0.82)) {
+          const r = inRedRock ? 3.2 + rng() * 7.5 : 1.8 + rng() * 2.8;
+          _dummy.position.set(wx, centerH - r * 0.14, wz);
+          _dummy.rotation.set(0, rng() * Math.PI, 0);
+          _dummy.scale.set(r * 1.35, r * (inRedRock ? 1.18 : 0.78), r * 1.05);
+          _dummy.updateMatrix();
+          rockM.push(_dummy.matrix.clone());
+        } else if (rng() > 0.72 && hasGlbCypress && !inRedRock) {
+          const sc = 0.95 + rng() * 0.45;
+          pushBox(glbCypressM, wx, centerH - 0.15, wz, sc, sc * 1.05, sc, rng() * Math.PI);
+        } else {
+          pushTree(wx, centerH, wz, 0.92 + rng() * 0.5, inRedRock || rng() > 0.65);
         }
       }
     }
 
-    // Batch EVERYTHING into InstancedMesh calls!
-    this.addInst(shared.unitBox, materials.glassTower, glassM, undefined, true);
-    this.addInst(shared.unitBox, materials.concreteBuilding, concBldgM, undefined, true);
-    this.addInst(shared.unitBox, materials.concrete, roofM);
-    this.addInst(shared.unitBox, materials.neonAmber, neonAmberM);
-    this.addInst(shared.unitBox, materials.neonCyan, neonCyanM);
-    this.addInst(shared.unitBox, materials.warehouse, warehouseM, undefined, true);
+    // Instanced sculpted GLB architecture (castShadow false on huge blocks keeps shadow pass ultra-fast!)
+    if (catalog) {
+      for (const list of [
+        { mats: glbTowerSpireM, parts: catalog.towerSpire },
+        { mats: glbGlassTowerM, parts: catalog.glassTower },
+        { mats: glbMidriseM, parts: catalog.midrisePlaza },
+        { mats: glbHangarM, parts: catalog.hangar },
+        { mats: glbVillaM, parts: catalog.villa },
+        { mats: glbChaletM, parts: catalog.chalet },
+        { mats: glbBarnM, parts: catalog.barn },
+      ]) {
+        if (list.mats.length > 0) {
+          for (const part of list.parts) {
+            this.addInst(part.geometry, part.material, list.mats, undefined, false);
+          }
+        }
+      }
+    }
+
     this.addInst(shared.unitBox, materials.containerRed, contRedM);
     this.addInst(shared.unitBox, materials.containerBlue, contBlueM);
     this.addInst(shared.unitBox, materials.containerAmber, contAmberM);
-    this.addInst(shared.rock, materials.rock, rockM);
+    this.addInst(shared.silo, materials.concrete, stackM);
+
+    if (hasGlbRock && rockM.length > 0 && catalog) {
+      for (const part of catalog.graniteCrag) {
+        this.addInst(part.geometry, part.material, rockM);
+      }
+    } else {
+      this.addInst(shared.rock, materials.rock, rockM);
+    }
+
+    if (glbPineM.length > 0 && catalog) {
+      for (const part of catalog.pineTree) {
+        this.addInst(part.geometry, part.material, glbPineM);
+      }
+    }
+    if (glbOakM.length > 0 && catalog) {
+      for (const part of catalog.deciduousTree) {
+        this.addInst(part.geometry, part.material, glbOakM);
+      }
+    }
+    if (glbPalmM.length > 0 && catalog) {
+      for (const part of catalog.palmTree) {
+        this.addInst(part.geometry, part.material, glbPalmM);
+      }
+    }
+    if (glbCypressM.length > 0 && catalog) {
+      for (const part of catalog.cypressTree) {
+        this.addInst(part.geometry, part.material, glbCypressM);
+      }
+    }
+
     this.addInst(shared.trunk, materials.trunk, trunkM);
     this.addInst(shared.pineLower, materials.foliage, pineLowM, pineLowC);
     this.addInst(shared.pineUpper, materials.foliage, pineUpM, pineUpC);
     this.addInst(shared.roundCanopy, materials.foliage, roundM, roundC);
-    this.addInst(
-      shared.cypress,
-      materials.foliage,
-      cypressM,
-      cypressM.map(() => new THREE.Color(0x2d4f32))
-    );
-    this.addInst(shared.pitchedRoof, materials.terracotta, terracottaRoofM);
-    this.addInst(shared.pitchedRoof, materials.woodDark, woodRoofM);
-    this.addInst(shared.silo, materials.steelLight, siloM);
-    this.addInst(shared.silo, materials.concrete, stackM);
   }
 
   public dispose(collisions: CollisionSystem): void {

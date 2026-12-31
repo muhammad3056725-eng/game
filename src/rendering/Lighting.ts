@@ -29,15 +29,15 @@ export class LightingRig {
     this.sunLight = new THREE.DirectionalLight(0xffba75, 2.5);
     this.sunLight.castShadow = !isSoftwareGl && q.shadowsEnabled;
     this.sunLight.shadow.mapSize.set(this.shadowMapSize, this.shadowMapSize);
-    const d = 68;
+    const d = 46;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 15;
-    this.sunLight.shadow.camera.far = 230;
+    this.sunLight.shadow.camera.far = 190;
     this.sunLight.shadow.bias = -0.0006;
-    this.sunLight.shadow.normalBias = 0.035;
+    this.sunLight.shadow.normalBias = 0.03;
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 

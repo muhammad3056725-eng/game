@@ -151,8 +151,12 @@ export function RacingHUD({ game }: RacingHUDProps) {
   return (
     <div
       className={`pointer-events-none fixed inset-0 z-10 flex flex-col justify-between gap-2 p-3 sm:p-5 ${
-        showTouchLayout ? 'pb-20 sm:pb-24' : ''
-      }`}
+        // Short landscape (e.g. 780x360): touch buttons are in the bottom
+        // corners, so the bottom-center speed panel can sit on the bottom
+        // edge. The tall pb-20 lift pushed it into the middle of the
+        // screen, covering the car.
+        showTouchLayout && !isShortScreen ? 'pb-20 sm:pb-24' : ''
+      } ${isShortScreen ? 'pb-2 sm:pb-2' : ''}`}
     >
       {/* Drag surface when Orbit camera is active */}
       {hud.cameraMode === 'orbit' && screen === 'playing' && (
@@ -501,11 +505,11 @@ export function RacingHUD({ game }: RacingHUDProps) {
 
           <div
             className={`relative bg-[#0a0d12]/88 border border-white/12 flex flex-col ${
-              compactHud ? 'px-2.5 py-1.5 gap-1' : 'px-4 py-3 gap-2'
+              isShortScreen ? 'px-2 py-1 gap-0.5' : compactHud ? 'px-2.5 py-1.5 gap-1' : 'px-4 py-3 gap-2'
             }`}
           >
             <div className={`flex items-center ${compactHud ? 'gap-2' : 'gap-3'}`}>
-              <div className={`relative flex items-center justify-center ${compactHud ? 'w-11 h-11' : 'w-16 h-16'}`}>
+              <div className={`relative flex items-center justify-center ${isShortScreen ? 'w-9 h-9' : compactHud ? 'w-11 h-11' : 'w-16 h-16'}`}>
                 <svg viewBox="0 0 100 100" className="w-full h-full -rotate-[215deg]">
                   <circle
                     cx="50"
@@ -540,7 +544,7 @@ export function RacingHUD({ game }: RacingHUDProps) {
               <div className={`text-right ${compactHud ? 'min-w-[58px]' : 'min-w-[76px]'}`}>
                 <div
                   className={`font-bold leading-none text-white tabular-nums ${
-                    compactHud ? 'text-2xl' : 'text-3xl sm:text-4xl'
+                    isShortScreen ? 'text-xl' : compactHud ? 'text-2xl' : 'text-3xl sm:text-4xl'
                   }`}
                   style={{ fontFamily: 'var(--font-display)' }}
                 >

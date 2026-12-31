@@ -1,0 +1,127 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { QUALITY_PROFILES } from '../game/GameConfig';
+import { QualityProfile } from '../game/types';
+
+export function detectSoftwareWebGL(): boolean {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) || '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export class ApexRenderer {
+  public readonly renderer: THREE.WebGLRenderer;
+  public readonly isSoftwareGl: boolean;
+  private readonly container: HTMLElement;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private onContextLost?: () => void;
+  private onContextRestored?: () => void;
+
+  constructor(
+    container: HTMLElement,
+    initialQuality: QualityProfile,
+    callbacks?: { onContextLost?: () => void; onContextRestored?: () => void }
+  ) {
+    this.container = container;
+    this.isSoftwareGl = detectSoftwareWebGL();
+    this.onContextLost = callbacks?.onContextLost;
+    this.onContextRestored = callbacks?.onContextRestored;
+
+    const quality = QUALITY_PROFILES[initialQuality];
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl && quality.antialias,
+      powerPreference: 'high-performance',
+      stencil: false,
+    });
+
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && quality.shadowsEnabled;
+
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
+    this.renderer.setSize(width, height);
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, quality.pixelRatioCap)
+    );
+
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    container.appendChild(this.renderer.domElement);
+
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleLost, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleRestored, false);
+  }
+
+  private handleLost = (e: Event): void => {
+    e.preventDefault();
+    this.onContextLost?.();
+  };
+
+  private handleRestored = (): void => {
+    this.onContextRestored?.();
+  };
+
+  public applyEnvironment(scene: THREE.Scene): void {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const room = new RoomEnvironment();
+    if (this.envRenderTarget) {
+      this.envRenderTarget.dispose();
+    }
+    this.envRenderTarget = pmrem.fromScene(room, 0.04);
+    scene.environment = this.envRenderTarget.texture;
+    room.dispose();
+    pmrem.dispose();
+  }
+
+  public applyQuality(quality: QualityProfile): void {
+    const cfg = QUALITY_PROFILES[quality];
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, cfg.pixelRatioCap)
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && cfg.shadowsEnabled;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.resize();
+  }
+
+  public resize(): { width: number; height: number } {
+    const width = this.container.clientWidth || window.innerWidth;
+    const height = this.container.clientHeight || window.innerHeight;
+    this.renderer.setSize(width, height, false);
+    return { width, height };
+  }
+
+  public render(scene: THREE.Scene, camera: THREE.Camera): void {
+    this.renderer.render(scene, camera);
+  }
+
+  public getMaxAnisotropy(): number {
+    return this.renderer.capabilities.getMaxAnisotropy();
+  }
+
+  public getDrawCalls(): number {
+    return this.renderer.info.render.calls;
+  }
+
+  public dispose(): void {
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleRestored);
+    this.envRenderTarget?.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

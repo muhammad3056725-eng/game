@@ -1,0 +1,6 @@
+{
+  "name": "Project Apex",
+  "description": "Open-world 3D street racing game across Apex City featuring five connected regions, rigid-body vehicle physics, dynamic time of day and weather, AI races, police pursuits, garage customization, and persistent progression.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

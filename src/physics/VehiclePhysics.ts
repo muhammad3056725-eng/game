@@ -1,0 +1,402 @@
+import { HANDLING_PRESETS } from '../game/GameConfig';
+import { HandlingMode } from '../game/types';
+import { clamp, damp, lerp } from '../utils/MathUtils';
+import { EffectiveVehicleSpec } from '../vehicles/VehicleConfig';
+import { VehicleControlInput } from '../vehicles/VehicleController';
+import { RoadSurface } from '../world/RoadNetwork';
+
+export interface VehiclePoseSnapshot {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  roll: number;
+}
+
+export class VehiclePhysicsBody {
+  public spec: EffectiveVehicleSpec;
+  public x = 0;
+  public y = 0;
+  public z = 0;
+  public vx = 0;
+  public vz = 0;
+  public yaw = 0; // +Z forward when yaw=0; +yaw rotates toward +X (left in right-handed? Wait: sin(yaw), cos(yaw))
+  public angularVelY = 0;
+
+  // Render interpolation snapshots
+  public prev: VehiclePoseSnapshot = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0 };
+
+  // Dynamic mechanical state
+  public forwardSpeed = 0; // m/s
+  public lateralSpeed = 0; // m/s
+  public speedKmh = 0;
+  public rpm = 900;
+  public gear = 1; // -1 = R, 0 = N, 1..6
+  public steerAngle = 0;
+  public wheelSpinRad = 0;
+  public throttleApplied = 0;
+  public brakeApplied = 0;
+  public driftAngleDeg = 0;
+  public isDrifting = false;
+  public shiftCooldown = 0;
+  public justShifted = false;
+  public lastImpactIntensity = 0;
+  public lastImpactLocalX = 0;
+  public lastImpactLocalZ = 0;
+  public tireSlip = 0;
+
+  // Weight transfer & suspension corners
+  public pitchRad = 0;
+  public rollRad = 0;
+  public groundPitchRad = 0;
+  public groundRollRad = 0;
+  public suspCompressions: [number, number, number, number] = [0, 0, 0, 0];
+
+  private lastForwardSpeed = 0;
+  private lastLateralSpeed = 0;
+
+  constructor(spec: EffectiveVehicleSpec, startX = 0, startY = 0, startZ = 0, startYaw = 0) {
+    this.spec = spec;
+    this.reset(startX, startY, startZ, startYaw);
+  }
+
+  public setSpec(spec: EffectiveVehicleSpec): void {
+    this.spec = spec;
+    this.rpm = clamp(this.rpm, spec.idleRpm, spec.maxRpm);
+  }
+
+  public reset(x: number, y: number, z: number, yaw: number): void {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+    this.yaw = yaw;
+    this.vx = 0;
+    this.vz = 0;
+    this.angularVelY = 0;
+    this.forwardSpeed = 0;
+    this.lateralSpeed = 0;
+    this.speedKmh = 0;
+    this.rpm = this.spec.idleRpm;
+    this.gear = 1;
+    this.steerAngle = 0;
+    this.throttleApplied = 0;
+    this.brakeApplied = 0;
+    this.driftAngleDeg = 0;
+    this.isDrifting = false;
+    this.pitchRad = 0;
+    this.rollRad = 0;
+    this.lastForwardSpeed = 0;
+    this.lastLateralSpeed = 0;
+    this.tireSlip = 0;
+    this.prev = { x, y, z, yaw, pitch: 0, roll: 0 };
+  }
+
+  public getBoundingRadius(): number {
+    return this.spec.width * 0.62;
+  }
+
+  private torqueCurve(rpmRatio: number): number {
+    // Realistic bell-shaped automotive torque curve with punchy mid-range
+    const r = clamp(rpmRatio, 0.08, 1.0);
+    if (r < 0.35) return 0.68 + (r / 0.35) * 0.28;
+    if (r < 0.72) return 0.96 + ((r - 0.35) / 0.37) * 0.04;
+    return Math.max(0.55, 1.0 - ((r - 0.72) / 0.28) * 0.38);
+  }
+
+  public step(
+    dt: number,
+    input: VehicleControlInput,
+    handlingMode: HandlingMode,
+    weatherGripMul: number,
+    surface: RoadSurface,
+    offRoad: boolean,
+    manualTransmission: boolean,
+    groundHeight: number,
+    groundNormalX: number,
+    groundNormalZ: number
+  ): void {
+    this.prev.x = this.x;
+    this.prev.y = this.y;
+    this.prev.z = this.z;
+    this.prev.yaw = this.yaw;
+    this.prev.pitch = this.pitchRad + this.groundPitchRad;
+    this.prev.roll = this.rollRad + this.groundRollRad;
+
+    this.justShifted = false;
+    this.lastImpactIntensity = 0;
+    if (this.shiftCooldown > 0) this.shiftCooldown -= dt;
+
+    const assist = HANDLING_PRESETS[handlingMode];
+    const spec = this.spec;
+
+    // Smooth throttle / brake ramp
+    this.throttleApplied = damp(this.throttleApplied, clamp(input.throttle, 0, 1), assist.throttleRamp, dt);
+    this.brakeApplied = damp(this.brakeApplied, clamp(input.brake, 0, 1), 8.5, dt);
+
+    // Forward & right unit vectors
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    const fwdX = sinY;
+    const fwdZ = cosY;
+    const rightX = cosY;
+    const rightZ = -sinY;
+
+    // Project velocity into local car frame
+    this.forwardSpeed = this.vx * fwdX + this.vz * fwdZ;
+    this.lateralSpeed = this.vx * rightX + this.vz * rightZ;
+    const absFwd = Math.abs(this.forwardSpeed);
+
+    // Speed-sensitive steering angle
+    const speedFactor = clamp(1 - absFwd / 78, 0.34, 1.0);
+    const targetSteer = clamp(input.steer, -1, 1) * spec.maxSteerAngle * speedFactor;
+    this.steerAngle = damp(this.steerAngle, targetSteer, assist.steeringSpeed * 2.1, dt);
+
+    // Effective surface & weather tire grip
+    let surfaceGrip = 1.0;
+    let rollingDrag = 0.015;
+    if (offRoad) {
+      surfaceGrip = spec.category === 'Rally' ? 0.92 : 0.72;
+      rollingDrag = spec.category === 'Rally' ? 0.025 : 0.048;
+    } else if (surface === 'dirt') {
+      surfaceGrip = spec.category === 'Rally' ? 0.98 : 0.8;
+      rollingDrag = 0.024;
+    }
+
+    const totalGrip = spec.tireGrip * assist.gripMultiplier * weatherGripMul * surfaceGrip;
+
+    // Transmission: reverse auto-engage when stopped and holding brake
+    const gears = spec.gearRatios;
+    const topGear = gears.length;
+
+    if (manualTransmission) {
+      if (input.shiftUp && this.gear < topGear && this.shiftCooldown <= 0) {
+        this.gear = this.gear === -1 ? 1 : this.gear + 1;
+        this.shiftCooldown = 0.22;
+        this.justShifted = true;
+      } else if (input.shiftDown && this.gear > -1 && this.shiftCooldown <= 0) {
+        this.gear = this.gear === 1 ? -1 : this.gear - 1;
+        this.shiftCooldown = 0.22;
+        this.justShifted = true;
+      }
+    } else {
+      // Automatic gearbox with smooth reverse handling
+      if (this.forwardSpeed < 0.8 && this.brakeApplied > 0.35 && this.throttleApplied < 0.1) {
+        if (this.gear !== -1) {
+          this.gear = -1;
+          this.shiftCooldown = 0.2;
+        }
+      } else if (this.gear === -1 && this.throttleApplied > 0.25 && this.forwardSpeed > -1.5) {
+        this.gear = 1;
+        this.shiftCooldown = 0.2;
+      }
+
+      if (this.gear >= 1 && this.shiftCooldown <= 0) {
+        if (this.rpm > spec.maxRpm * 0.91 && this.gear < topGear && this.throttleApplied > 0.2) {
+          this.gear++;
+          this.shiftCooldown = 0.26;
+          this.justShifted = true;
+        } else if (this.rpm < spec.maxRpm * 0.44 && this.gear > 1) {
+          this.gear--;
+          this.shiftCooldown = 0.24;
+        }
+      }
+    }
+
+    // Engine RPM computed from wheel speed + gear ratio
+    const wheelCircumference = 2 * Math.PI * spec.wheelRadius;
+    const gearRatio =
+      this.gear === -1
+        ? gears[0] * 1.1
+        : this.gear === 0
+        ? 0
+        : gears[clamp(this.gear - 1, 0, topGear - 1)];
+
+    const wheelRps = absFwd / wheelCircumference;
+    const engineRpmFromWheels = wheelRps * gearRatio * spec.finalDrive * 60;
+    const freeRevTarget = spec.idleRpm + this.throttleApplied * (spec.maxRpm - spec.idleRpm) * 0.6;
+    const targetRpm = clamp(
+      Math.max(spec.idleRpm, engineRpmFromWheels, this.forwardSpeed < 3 ? freeRevTarget * 0.65 : 0),
+      spec.idleRpm,
+      spec.maxRpm * 1.02
+    );
+    this.rpm = damp(this.rpm, targetRpm, 9.5, dt);
+
+    // Longitudinal drive & braking force
+    let longForce = 0;
+    const rpmRatio = (this.rpm - spec.idleRpm) / (spec.maxRpm - spec.idleRpm);
+    const torque = spec.peakTorqueNm * this.torqueCurve(rpmRatio);
+
+    if (this.gear === -1) {
+      // Reverse driven by brake pedal in auto mode, or throttle in manual
+      const revInput = manualTransmission ? this.throttleApplied : Math.max(this.brakeApplied, this.throttleApplied);
+      if (this.forwardSpeed > -22) {
+        longForce = -((torque * gearRatio * spec.finalDrive * 0.48) / spec.wheelRadius) * revInput;
+      }
+      if (!manualTransmission && this.throttleApplied > 0.25 && this.forwardSpeed < -1) {
+        longForce += spec.brakeForce * this.throttleApplied;
+      }
+    } else if (this.gear >= 1) {
+      // Forward drive torque
+      const driveMul = this.shiftCooldown > 0.14 ? 0.35 : 1.0;
+      const wheelDriveForce = ((torque * gearRatio * spec.finalDrive * 0.88) / spec.wheelRadius) * driveMul;
+      // Drivetrain traction bonus
+      const maxTractionForce = spec.mass * 9.81 * totalGrip * (spec.drivetrain === 'AWD' ? 1.15 : 0.96);
+      const driveForce = Math.min(wheelDriveForce * this.throttleApplied, maxTractionForce);
+      longForce += driveForce;
+
+      // Extra low-speed arcade punch so acceleration feels thrilling
+      if (absFwd < 12 && this.throttleApplied > 0.2) {
+        longForce += this.throttleApplied * spec.mass * (handlingMode === 'arcade' ? 3.2 : 1.6);
+      }
+
+      // Braking
+      if (this.brakeApplied > 0.01) {
+        if (this.forwardSpeed > 0.4) {
+          longForce -= spec.brakeForce * this.brakeApplied * (0.85 + 0.25 * assist.brakeAssist);
+        }
+      }
+    }
+
+    // Handbrake drag
+    if (input.handbrake) {
+      longForce -= Math.sign(this.forwardSpeed || 1) * spec.brakeForce * 0.58;
+    }
+
+    // Aerodynamic drag + rolling resistance
+    const downforce = spec.downforce * 0.65 * this.forwardSpeed * this.forwardSpeed;
+    const aeroDrag = 0.5 * 1.225 * spec.dragCoefficient * 2.1 * this.forwardSpeed * absFwd;
+    const rollRes = rollingDrag * (spec.mass * 9.81 + downforce) * Math.sign(this.forwardSpeed);
+    longForce -= aeroDrag + rollRes;
+
+    // Gentle engine braking when coasting
+    if (this.throttleApplied < 0.05 && this.brakeApplied < 0.05 && absFwd > 1) {
+      longForce -= Math.sign(this.forwardSpeed) * spec.mass * 1.35;
+    }
+
+    // Cornering yaw rate & lateral tire friction
+    const effLateralGrip = input.handbrake ? totalGrip * 0.36 : totalGrip * (1 + assist.lateralAssist * 0.25);
+    const turnRadiusFactor = absFwd > 0.4 ? Math.min(1, absFwd / 6.5) : 0;
+    const revSign = this.forwardSpeed >= -0.2 ? 1 : -1;
+
+    // Bicycle-model target yaw rate scaled by grip & drift assist
+    const desiredYawRate =
+      (this.steerAngle * Math.min(absFwd, 48) / (spec.wheelbase * 1.15)) *
+      revSign *
+      (input.handbrake ? 1.55 : 1.0) *
+      (0.86 + assist.driftAssist * 0.24) *
+      turnRadiusFactor;
+
+    const maxYawByGrip = (effLateralGrip * 9.81) / Math.max(absFwd, 6.5) * 1.65;
+    const clampedYawRate = clamp(desiredYawRate, -maxYawByGrip, maxYawByGrip);
+    this.angularVelY = damp(this.angularVelY, clampedYawRate, input.handbrake ? 6.5 : 8.5, dt);
+    this.yaw += this.angularVelY * dt;
+
+    // Update forward acceleration
+    const longAccel = longForce / spec.mass;
+    let nextFwd = this.forwardSpeed + longAccel * dt;
+
+    // Prevent creeping backwards when braking to stop in forward gear
+    if (this.gear >= 1 && this.brakeApplied > 0.1 && this.forwardSpeed > 0 && nextFwd < 0) {
+      nextFwd = 0;
+    }
+
+    // Clamp reverse speed
+    if (nextFwd < -26) nextFwd = -26;
+
+    // Lateral friction (resists sideways slip; relaxes during handbrake/high-grip-loss drifts)
+    const latFrictionRate = input.handbrake
+      ? 2.2
+      : (4.8 + assist.stabilityControl * 5.2) * effLateralGrip;
+    let nextLat = this.lateralSpeed * Math.exp(-latFrictionRate * dt);
+
+    // Induce playful drift slide on hard steering + throttle or handbrake
+    if (input.handbrake && absFwd > 8 && Math.abs(this.steerAngle) > 0.08) {
+      nextLat -= Math.sign(this.steerAngle) * Math.min(9.5, absFwd * 0.28) * dt * 2.2;
+    }
+
+    // Convert updated local velocities back to world X/Z
+    const nSin = Math.sin(this.yaw);
+    const nCos = Math.cos(this.yaw);
+    this.vx = nSin * nextFwd + nCos * nextLat;
+    this.vz = nCos * nextFwd - nSin * nextLat;
+
+    // Integrate position
+    this.x += this.vx * dt;
+    this.z += this.vz * dt;
+
+    // Soft world boundary containment
+    const bound = 720;
+    if (Math.abs(this.x) > bound) {
+      this.x = Math.sign(this.x) * bound;
+      this.vx *= -0.35;
+    }
+    if (Math.abs(this.z) > bound) {
+      this.z = Math.sign(this.z) * bound;
+      this.vz *= -0.35;
+    }
+
+    // Track ground height & slope pitch/roll
+    this.y = lerp(this.y, groundHeight, Math.min(1, dt * 18));
+    const localNormX = groundNormalX * nCos - groundNormalZ * nSin;
+    const localNormZ = groundNormalX * nSin + groundNormalZ * nCos;
+    this.groundPitchRad = damp(this.groundPitchRad, clamp(localNormZ * 0.65, -0.35, 0.35), 10, dt);
+    this.groundRollRad = damp(this.groundRollRad, clamp(-localNormX * 0.65, -0.3, 0.3), 10, dt);
+
+    // Dynamic body weight transfer (pitch under accel/brake, roll under cornering)
+    const fwdG = (nextFwd - this.lastForwardSpeed) / dt / 9.81;
+    const latG = ((nextLat - this.lastLateralSpeed) / dt + nextFwd * this.angularVelY) / 9.81;
+    this.lastForwardSpeed = nextFwd;
+    this.lastLateralSpeed = nextLat;
+
+    const suspFlex = 48 / spec.suspensionStiffness;
+    this.pitchRad = damp(this.pitchRad, clamp(-fwdG * 0.035 * suspFlex, -0.065, 0.055), 8.5, dt);
+    this.rollRad = damp(this.rollRad, clamp(latG * 0.042 * suspFlex, -0.075, 0.075), 8.5, dt);
+
+    // Suspension corner vertical compression approximations
+    const frontComp = clamp(-this.pitchRad * 1.4, -0.08, 0.08);
+    const rearComp = clamp(this.pitchRad * 1.4, -0.08, 0.08);
+    const leftComp = clamp(this.rollRad * 1.3, -0.08, 0.08);
+    const rightComp = clamp(-this.rollRad * 1.3, -0.08, 0.08);
+    this.suspCompressions[0] = frontComp + leftComp;
+    this.suspCompressions[1] = frontComp + rightComp;
+    this.suspCompressions[2] = rearComp + leftComp;
+    this.suspCompressions[3] = rearComp + rightComp;
+
+    // Wheel spin & telemetry
+    this.forwardSpeed = nextFwd;
+    this.lateralSpeed = nextLat;
+    this.speedKmh = absFwd * 3.6;
+    this.wheelSpinRad += (nextFwd / spec.wheelRadius) * dt;
+
+    const speedMag = Math.hypot(this.vx, this.vz);
+    if (speedMag > 4.5) {
+      this.driftAngleDeg = Math.abs((Math.atan2(this.lateralSpeed, Math.max(2, absFwd)) * 180) / Math.PI);
+    } else {
+      this.driftAngleDeg = 0;
+    }
+    this.isDrifting = this.driftAngleDeg > 11 && speedMag > 6.5;
+    this.tireSlip = clamp(
+      (this.driftAngleDeg / 28) + (input.handbrake && absFwd > 5 ? 0.65 : 0) + (this.brakeApplied > 0.7 && absFwd > 15 ? 0.35 : 0),
+      0,
+      1
+    );
+  }
+
+  public applyStaticCollision(nx: number, nz: number, penetration: number, localHitX: number, localHitZ: number): void {
+    this.x += nx * penetration;
+    this.z += nz * penetration;
+    const vn = this.vx * nx + this.vz * nz;
+    if (vn < 0) {
+      const restitution = 0.28;
+      this.vx -= (1 + restitution) * vn * nx;
+      this.vz -= (1 + restitution) * vn * nz;
+      // Friction slide along wall
+      this.vx *= 0.86;
+      this.vz *= 0.86;
+      this.lastImpactIntensity = Math.abs(vn);
+      this.lastImpactLocalX = localHitX;
+      this.lastImpactLocalZ = localHitZ;
+    }
+  }
+}

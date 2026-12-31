@@ -654,7 +654,7 @@ export const VEHICLE_REGISTRY: BaseVehicleSpec[] = [
     designId: 'hyper',
     bodyArchetype: 'hypercar',
     soundType: 'hyper',
-    modelUrl: '/assets/models/apex-valkyrie.glb',
+    modelUrl: 'assets/models/apex-valkyrie.glb',
     category: 'Hypercar',
     silhouette: 'hypercar',
     price: 0,

@@ -9,7 +9,7 @@ import { BaseVehicleSpec } from './VehicleConfig';
  *   (© 2024 Darmstadt Graphics Group GmbH / Eric Chadwick; derived from CC0 concept car by Unity Fan).
  *   Emblem/logo/license-plate meshes are hidden at load time.
  */
-export const DEFAULT_GLB_MODEL_URL = '/assets/models/apex-valkyrie.glb';
+export const DEFAULT_GLB_MODEL_URL = 'assets/models/apex-valkyrie.glb';
 
 export interface LoadedGltfWheel {
   steerPivot: THREE.Group;

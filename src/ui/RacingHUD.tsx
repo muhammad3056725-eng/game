@@ -11,6 +11,7 @@ interface RacingHUDProps {
 
 export function RacingHUD({ game }: RacingHUDProps) {
   const hud = useApexStore((s) => s.hud);
+  const screen = useApexStore((s) => s.screen);
   const profile = useApexStore((s) => s.profile);
   const perfOverlayOpen = useApexStore((s) => s.perfOverlayOpen);
   const togglePerfOverlay = useApexStore((s) => s.togglePerfOverlay);
@@ -30,8 +31,17 @@ export function RacingHUD({ game }: RacingHUDProps) {
     };
     check();
     window.addEventListener('resize', check);
-    return () => window.removeEventListener('resize', check);
+    window.addEventListener('orientationchange', check);
+    return () => {
+      window.removeEventListener('resize', check);
+      window.removeEventListener('orientationchange', check);
+    };
   }, []);
+
+  // Camera menu must not linger under the pause overlay / after resume.
+  useEffect(() => {
+    if (screen !== 'playing') setCamOpen(false);
+  }, [screen]);
 
   const touchMode = profile?.settings.showTouchControls || 'auto';
   const showTouchLayout = touchMode === 'on' || (touchMode === 'auto' && isTouchDevice);
@@ -134,17 +144,28 @@ export function RacingHUD({ game }: RacingHUDProps) {
     ctx.lineTo(cx + 4.5, cy + 5);
     ctx.closePath();
     ctx.fill();
-  }, [game, hud.playerX, hud.playerZ, hud.playerYaw, hud.minimapEntities]);
+    // compactHud included: resize/rotate swaps the canvas element, and while
+    // paused the position deps don't change, so it would stay blank.
+  }, [game, compactHud, hud.playerX, hud.playerZ, hud.playerYaw, hud.minimapEntities]);
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 sm:p-5">
+    <div
+      className={`pointer-events-none fixed inset-0 z-10 flex flex-col justify-between gap-2 p-3 sm:p-5 ${
+        showTouchLayout ? 'pb-20 sm:pb-24' : ''
+      }`}
+    >
       {/* Drag surface when Orbit camera is active */}
-      {hud.cameraMode === 'orbit' && (
+      {hud.cameraMode === 'orbit' && screen === 'playing' && (
         <div
           className="fixed inset-0 pointer-events-auto cursor-grab active:cursor-grabbing z-0 touch-none"
           onPointerDown={(e) => {
             draggingOrbit.current = true;
             lastDrag.current = { x: e.clientX, y: e.clientY };
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // Pointer capture unsupported: pointerleave still ends the drag.
+            }
           }}
           onPointerMove={(e) => {
             if (!draggingOrbit.current) return;
@@ -164,10 +185,10 @@ export function RacingHUD({ game }: RacingHUDProps) {
       )}
 
       {/* Top Bar: Region / Race Progress + Quick Buttons */}
-      <div className="relative z-10 flex items-start justify-between gap-3">
-        <div className="space-y-1.5">
+      <div className="relative z-10 flex items-start justify-between gap-2 sm:gap-3 min-w-0">
+        <div className="space-y-1.5 min-w-0">
           {hud.race.active ? (
-            <div className="bg-[#0a0d12]/88 border border-white/10 px-3.5 py-2 flex items-center gap-4 tabular-nums">
+            <div className="bg-[#0a0d12]/88 border border-white/10 px-2.5 sm:px-3.5 py-2 flex items-center gap-2.5 sm:gap-4 tabular-nums max-w-full overflow-hidden">
               <div>
                 <div className="text-[10px] text-stone-400">Position</div>
                 <div
@@ -254,8 +275,8 @@ export function RacingHUD({ game }: RacingHUDProps) {
         </div>
 
         {/* Top Right Compact Controls + Toggleable Performance Overlay */}
-        <div className="flex flex-col items-end gap-1.5">
-          <div className="pointer-events-auto relative flex items-center gap-1.5">
+        <div className="flex flex-col items-end gap-1.5 shrink-0">
+          <div className="pointer-events-auto relative flex items-center gap-1 sm:gap-1.5">
             <button
               onClick={(e) => {
                 e.currentTarget.blur();
@@ -369,10 +390,10 @@ export function RacingHUD({ game }: RacingHUDProps) {
       </div>
 
       {/* Center Messages: Takedown / Stunts / Countdown + Launch Zone / Slipstream / Wrong Way / Drift Combo */}
-      <div className="flex flex-col items-center gap-1.5">
+      <div className="flex flex-col items-center gap-1.5 min-h-0 max-w-full px-1 text-center">
         {hud.takedownLabel && (
           <div
-            className="px-5 py-1.5 bg-amber-500 text-neutral-950 border border-amber-200 text-sm sm:text-base font-extrabold tracking-widest uppercase shadow-lg"
+            className="max-w-full px-3 sm:px-5 py-1.5 bg-amber-500 text-neutral-950 border border-amber-200 text-xs sm:text-base font-extrabold tracking-widest uppercase shadow-lg"
             style={{ fontFamily: 'var(--font-display)' }}
           >
             {hud.takedownLabel}

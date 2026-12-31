@@ -45,6 +45,9 @@ export class WorldManager {
   private downtownLampBulbMat: THREE.MeshStandardMaterial | null = null;
   private upgradeDowntownTrees: ((cat: MapModelCatalog) => void) | null = null;
   private elapsed = 0;
+  private disposed = false;
+  private loadingModels = false;
+  private landmarkMaterials: THREE.Material[] = [];
 
   constructor(
     scene: THREE.Scene,
@@ -78,15 +81,27 @@ export class WorldManager {
   }
 
   public async loadRealMapModels(): Promise<void> {
-    if (this.mapCatalog) return;
-    this.mapCatalog = await loadMapModelCatalog({
-      rockMap: this.textures.rockCliffMap,
-      glassMap: this.textures.buildingGlassMap,
-      glassEmissive: this.textures.buildingGlassEmissive,
-      terracottaMap: this.textures.terracottaTileMap,
-      timberMap: this.textures.timberPlankMap,
-      warehouseMap: this.textures.warehouseMap,
-    });
+    if (this.mapCatalog || this.loadingModels || this.disposed) return;
+    this.loadingModels = true;
+    let catalog: MapModelCatalog;
+    try {
+      catalog = await loadMapModelCatalog({
+        rockMap: this.textures.rockCliffMap,
+        glassMap: this.textures.buildingGlassMap,
+        glassEmissive: this.textures.buildingGlassEmissive,
+        terracottaMap: this.textures.terracottaTileMap,
+        timberMap: this.textures.timberPlankMap,
+        warehouseMap: this.textures.warehouseMap,
+      });
+    } finally {
+      this.loadingModels = false;
+    }
+    if (this.disposed) {
+      // Unmounted while GLBs were loading: don't resurrect a disposed world.
+      catalog.dispose();
+      return;
+    }
+    this.mapCatalog = catalog;
     this.upgradeDowntownTrees?.(this.mapCatalog);
     this.buildLandmarks();
 
@@ -288,10 +303,21 @@ export class WorldManager {
   private clearLandmarkGroup(): void {
     this.turbineRotors = [];
     this.lighthouseBeam = null;
-    while (this.landmarkGroup.children.length > 0) {
-      const child = this.landmarkGroup.children.pop()!;
-      this.landmarkGroup.remove(child);
-    }
+    this.lighthouseBeamMat = null;
+    // buildLandmarks() runs twice (constructor + after GLB load); merely
+    // detaching children leaked the first set's GPU geometries/materials.
+    // Geometry dispose is safe for shared/cloned GLB geometry too: three
+    // re-uploads from the retained attributes on next render. Shared world
+    // materials are left alone; only landmark-owned materials are disposed.
+    const geometries = new Set<THREE.BufferGeometry>();
+    this.landmarkGroup.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry) geometries.add(mesh.geometry);
+    });
+    geometries.forEach((g) => g.dispose());
+    this.landmarkMaterials.forEach((m) => m.dispose());
+    this.landmarkMaterials = [];
+    this.landmarkGroup.clear();
   }
 
   private buildLandmarks(): void {
@@ -299,6 +325,7 @@ export class WorldManager {
     const batcher = new StaticMeshBatcher();
     const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.72 });
     const cableMat = new THREE.MeshStandardMaterial({ color: 0x3a414d, metalness: 0.85, roughness: 0.35 });
+    this.landmarkMaterials.push(whiteMat, cableMat);
 
     // 1. Cape Beacon Coastal Lighthouse at (540, 810) overlooking Golden Bay
     const lhX = 540;
@@ -324,6 +351,7 @@ export class WorldManager {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
+    this.landmarkMaterials.push(this.lighthouseBeamMat);
     const beamMesh = new THREE.Mesh(beamGeo, this.lighthouseBeamMat);
     beamPivot.add(beamMesh);
     this.landmarkGroup.add(beamPivot);
@@ -611,6 +639,7 @@ export class WorldManager {
   }
 
   public updateStreaming(playerX: number, playerZ: number, syncAll = false): void {
+    if (this.disposed) return;
     const pcx = Math.floor(playerX / CHUNK_SIZE);
     const pcz = Math.floor(playerZ / CHUNK_SIZE);
 
@@ -636,7 +665,12 @@ export class WorldManager {
       }
 
       for (const [key, chunk] of this.chunks.entries()) {
-        if (!needed.has(key)) {
+        // Phase 4 hysteresis: keep one ring beyond build radius so
+        // crossing a chunk boundary back/forth doesn't dispose+rebuild
+        // the same chunks every crossing (streaming thrash / hitches).
+        const [kx, kz] = key.split(',').map(Number);
+        const keep = Math.abs(kx - pcx) <= r + 1 && Math.abs(kz - pcz) <= r + 1;
+        if (!needed.has(key) && !keep) {
           this.chunkGroup.remove(chunk.group);
           chunk.dispose(this.collisions);
           this.chunks.delete(key);
@@ -703,11 +737,38 @@ export class WorldManager {
   }
 
   public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     for (const chunk of this.chunks.values()) {
       chunk.dispose(this.collisions);
     }
     this.chunks.clear();
+    this.pendingCoords = [];
+    // Roads / landmarks / markers and the shared world materials were
+    // never freed, so every mount/unmount leaked their GPU resources.
+    for (const group of [this.roadGroup, this.landmarkGroup, this.markerGroup, this.chunkGroup]) {
+      const geometries = new Set<THREE.BufferGeometry>();
+      const materials = new Set<THREE.Material>();
+      group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry) geometries.add(mesh.geometry);
+        const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(mat)) mat.forEach((m) => materials.add(m));
+        else if (mat) materials.add(mat);
+      });
+      geometries.forEach((g) => g.dispose());
+      materials.forEach((m) => m.dispose());
+      group.clear();
+      group.removeFromParent();
+    }
+    Object.values(this.materials).forEach((m) => m.dispose());
+    this.landmarkMaterials.forEach((m) => m.dispose());
+    this.landmarkMaterials = [];
+    this.markerRingMeshes = [];
+    this.turbineRotors = [];
+    this.boostPadMeshes = [];
     this.mapCatalog?.dispose();
+    this.mapCatalog = null;
     this.sharedGeos.dispose();
   }
 }

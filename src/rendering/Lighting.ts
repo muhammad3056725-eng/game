@@ -3,6 +3,7 @@ import { QUALITY_PROFILES, TimeOfDayConfig, WeatherConfig } from '../game/GameCo
 import { QualityProfile } from '../game/types';
 
 export class LightingRig {
+  private scene: THREE.Scene;
   public readonly sunLight: THREE.DirectionalLight;
   public readonly rimLight: THREE.DirectionalLight;
   public readonly hemiLight: THREE.HemisphereLight;
@@ -19,6 +20,7 @@ export class LightingRig {
   private _sunDir = new THREE.Vector3();
 
   constructor(scene: THREE.Scene, initialQuality: QualityProfile, isSoftwareGl: boolean) {
+    this.scene = scene;
     const q = QUALITY_PROFILES[initialQuality];
     this.shadowMapSize = q.shadowMapSize;
 
@@ -52,10 +54,15 @@ export class LightingRig {
   public applyQuality(quality: QualityProfile, isSoftwareGl: boolean): void {
     const q = QUALITY_PROFILES[quality];
     this.sunLight.castShadow = !isSoftwareGl && q.shadowsEnabled;
-    if (q.shadowMapSize !== this.shadowMapSize && this.sunLight.shadow.map) {
+    if (q.shadowMapSize !== this.shadowMapSize) {
+      // Record the new size even if no shadow map has been allocated yet
+      // (shadows off / not rendered), or enabling shadows later used the
+      // stale size from construction.
       this.shadowMapSize = q.shadowMapSize;
-      this.sunLight.shadow.map.dispose();
-      this.sunLight.shadow.map = null;
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
       this.sunLight.shadow.mapSize.set(this.shadowMapSize, this.shadowMapSize);
     }
   }
@@ -105,9 +112,17 @@ export class LightingRig {
     this.fog.color.copy(this._fogColor);
     this.fog.density = timeCfg.fogDensity * weatherCfg.fogMultiplier;
 
+    // Phase 3: env reflections dim at night, lift slightly when wet.
+    this.scene.environmentIntensity = 0.9 - timeCfg.nightFactor * 0.55 + weatherCfg.rainIntensity * 0.12;
     renderer.toneMappingExposure = timeCfg.exposure * (weatherCfg.rainIntensity > 0.5 ? 0.94 : 1);
 
     this._sunDir.copy(this.sunOffset).normalize();
     return { nightFactor: timeCfg.nightFactor, sunDirection: this._sunDir };
+  }
+  public dispose(): void {
+    this.sunLight.shadow.map?.dispose();
+    this.sunLight.shadow.map = null;
+    for (const o of [this.sunLight, this.sunLight.target, this.rimLight, this.hemiLight]) o.removeFromParent();
+    if (this.scene.fog === this.fog) this.scene.fog = null;
   }
 }

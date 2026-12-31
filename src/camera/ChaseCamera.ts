@@ -19,6 +19,7 @@ export class ChaseCamera {
   private readonly _toCam = new THREE.Vector3();
 
   public addImpactShake(amount: number): void {
+    if (!Number.isFinite(amount)) return;
     this.impactShake = Math.min(0.45, Math.max(this.impactShake, amount));
   }
 
@@ -85,11 +86,12 @@ export class ChaseCamera {
       return;
     }
 
-    // Clamp dt safely so huge hitches never break damping math, yet stay responsive at 5-15 FPS
-    const safeDt = clamp(dt, 0.001, 0.16);
+    // Clamp dt safely so huge hitches never break damping math, yet stay
+    // responsive at 5-15 FPS. clamp(NaN) is NaN, so guard finiteness first.
+    const safeDt = clamp(Number.isFinite(dt) ? dt : 1 / 60, 0.001, 0.16);
     const lowFpsBoost = safeDt > 0.045 ? 1.55 : 1.0;
 
-    const speedRatio = clamp(body.speedKmh / 260, 0, 1);
+    const speedRatio = clamp((Number.isFinite(body.speedKmh) ? body.speedKmh : 0) / 260, 0, 1);
     const carLen = Math.max(3.6, body.spec.length || 4.6);
     const carH = Math.max(1.2, body.spec.height || 1.4);
 
@@ -149,7 +151,9 @@ export class ChaseCamera {
     this._toCam.set(this.currentPos.x - px, 0, this.currentPos.z - pz);
     const horizDist = this._toCam.length();
     const maxAllowedDist = dist * bestFrac + 2.4;
-    const minAllowedDist = Math.max(3.4, carLen * 0.78);
+    // When a wall pulled the camera in (bestFrac < 1), the minimum tether
+    // must not push it back out into that wall.
+    const minAllowedDist = Math.min(Math.max(3.4, carLen * 0.78), dist * bestFrac);
 
     if (horizDist > maxAllowedDist * 1.85 || horizDist < 0.05) {
       // Instant snap if massively desynced (e.g. teleport, spawn hitch, extreme low FPS)

@@ -31,29 +31,29 @@ export function RaceSelect({ game }: RaceSelectProps) {
 
   return (
     <div className="fixed inset-0 z-30 flex flex-col bg-[#080a0f]/92 text-stone-100">
-      <header className="flex items-center justify-between gap-4 px-6 py-4 border-b border-white/10">
-        <div className="flex items-center gap-4">
+      <header className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 sm:py-4 border-b border-white/10 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-4 min-w-0">
           <button
             onClick={() => game.setScreen('menu')}
-            className="flex items-center gap-2 px-3 py-2 text-xs font-medium text-stone-300 border border-white/12 hover:border-amber-400/60 hover:text-white cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-2 px-2.5 sm:px-3 py-2 text-xs font-medium text-stone-300 border border-white/12 hover:border-amber-400/60 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Back
           </button>
           <h2
-            className="text-xl font-bold tracking-wide text-white whitespace-nowrap"
+            className="text-base sm:text-xl font-bold tracking-wide text-white truncate"
             style={{ fontFamily: 'var(--font-display)' }}
           >
             Street Racing Events
           </h2>
         </div>
 
-        <div className="text-sm font-mono tabular-nums text-amber-400 font-semibold whitespace-nowrap">
+        <div className="hidden min-[400px]:block text-sm font-mono tabular-nums text-amber-400 font-semibold whitespace-nowrap shrink-0">
           {(profile?.credits || 0).toLocaleString()} CR
         </div>
       </header>
 
-      <div className="flex items-center gap-1 px-6 py-3 border-b border-white/8 overflow-x-auto">
+      <div className="flex items-center gap-1 px-4 sm:px-6 py-3 border-b border-white/8 overflow-x-auto shrink-0">
         {(['all', 'downtown', 'industrial', 'coastal', 'mountain', 'countryside'] as const).map(
           (reg) => (
             <button
@@ -71,7 +71,7 @@ export function RaceSelect({ game }: RaceSelectProps) {
         )}
       </div>
 
-      <main className="flex-1 overflow-y-auto apex-scroll p-6">
+      <main className="flex-1 min-h-0 overflow-y-auto apex-scroll p-4 sm:p-6">
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 max-w-6xl mx-auto">
           {events.map((ev) => {
             const rec = profile?.completedRaces[ev.id];

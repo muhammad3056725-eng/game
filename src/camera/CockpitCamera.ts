@@ -29,11 +29,14 @@ export class CockpitCamera {
     rideHeightOffset = 0,
     pose?: { x: number; y: number; z: number; yaw: number }
   ): void {
+    // A NaN dt would poison lookOffset/headBob permanently via damp().
+    dt = Number.isFinite(dt) ? Math.min(0.16, Math.max(0.001, dt)) : 1 / 60;
+    rideHeightOffset = Number.isFinite(rideHeightOffset) ? rideHeightOffset : 0;
     const spec = body.spec;
-    const px = pose ? pose.x : body.x;
-    const py = pose ? pose.y : body.y;
-    const pz = pose ? pose.z : body.z;
-    const yaw = pose ? pose.yaw : body.yaw;
+    const px = Number.isFinite(pose ? pose.x : body.x) ? (pose ? pose.x : body.x) : 0;
+    const py = Number.isFinite(pose ? pose.y : body.y) ? (pose ? pose.y : body.y) : 0;
+    const pz = Number.isFinite(pose ? pose.z : body.z) ? (pose ? pose.z : body.z) : 0;
+    const yaw = Number.isFinite(pose ? pose.yaw : body.yaw) ? (pose ? pose.yaw : body.yaw) : 0;
 
     // Subtle real driver head inertia (steering apex look + braking/accel dip)
     const targetLook = kind === 'cockpit' || kind === 'dash' ? body.steerAngle * 2.4 : 0;
@@ -110,10 +113,10 @@ export class CockpitCamera {
     camera.position.copy(this.worldEye);
     camera.lookAt(this.worldLook);
 
-    const speedRatio = Math.min(1, body.speedKmh / 280);
+    const speedRatio = Math.min(1, (Number.isFinite(body.speedKmh) ? body.speedKmh : 0) / 280);
     const baseFov = kind === 'bumper' ? 76 : kind === 'hood' ? 68 : kind === 'dash' ? 66 : 70;
     const targetFov = baseFov + speedRatio * (kind === 'bumper' ? 14 : 11);
-    const nextFov = damp(camera.fov, targetFov, 6, dt);
+    const nextFov = damp(Number.isFinite(camera.fov) ? camera.fov : baseFov, targetFov, 6, dt);
     if (Math.abs(nextFov - camera.fov) > 0.05) {
       camera.fov = nextFov;
       camera.updateProjectionMatrix();

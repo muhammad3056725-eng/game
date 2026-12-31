@@ -898,6 +898,9 @@ export class VehicleMesh {
     gear = 1,
     nitroActive = false
   ): void {
+    dt = Number.isFinite(dt) ? Math.min(0.16, Math.max(0, dt)) : 0;
+    if (!Number.isFinite(steerAngle)) steerAngle = 0;
+    if (!Number.isFinite(wheelSpinRad)) wheelSpinRad = 0;
     this.bodyGroup.position.y = this.baseBodyY;
     this.bodyGroup.rotation.x = pitchRad;
     this.bodyGroup.rotation.z = rollRad;
@@ -906,7 +909,7 @@ export class VehicleMesh {
       const w = this.wheels[i];
       if (w.isFront) w.pivot.rotation.y = steerAngle;
       w.spinGroup.rotation.x = wheelSpinRad;
-      w.pivot.position.y = w.restLocalPos.y + suspCompressions[w.suspIndex];
+      w.pivot.position.y = w.restLocalPos.y + (Number.isFinite(suspCompressions[w.suspIndex]) ? suspCompressions[w.suspIndex] : 0);
     }
 
     if (this.gltfCar) {
@@ -968,7 +971,7 @@ export class VehicleMesh {
     if (this.hoodMesh) this.hoodMesh.rotation.x = this.hoodRestRotX - d.hood * 0.14;
 
     if (this.policeBarLeft && this.policeBarRight) {
-      this.flashTimer += dt * (policePursuing ? 12 : 3);
+      this.flashTimer = (this.flashTimer + dt * (policePursuing ? 12 : 3)) % (Math.PI * 2);
       const on = Math.sin(this.flashTimer) > 0;
       this.policeBarLeft.emissiveIntensity = policePursuing ? (on ? 4.0 : 0.15) : on ? 1.4 : 0.15;
       this.policeBarRight.emissiveIntensity = policePursuing ? (on ? 0.15 : 4.0) : on ? 0.15 : 1.4;

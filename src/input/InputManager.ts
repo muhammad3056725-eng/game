@@ -60,14 +60,13 @@ export class InputManager {
   };
 
   private handleBlur = (): void => {
-    this.keys.clear();
-    this.touch.reset();
+    // clearAll also drops queued shifts, which must not fire on refocus.
+    this.clearAll();
   };
 
   private handleVisibility = (): void => {
     if (document.hidden) {
-      this.keys.clear();
-      this.touch.reset();
+      this.clearAll();
     }
   };
 
@@ -91,7 +90,7 @@ export class InputManager {
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.touch.brake) brake = 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer += 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer -= 1;
-    const touchSteerGain = clamp(touchSensitivity, 0.5, 1.4) * 0.82;
+    const touchSteerGain = clamp(Number.isFinite(touchSensitivity) ? touchSensitivity : 1, 0.5, 1.4) * 0.82;
     if (this.touch.left) steer += touchSteerGain;
     if (this.touch.right) steer -= touchSteerGain;
     if (this.keys.has('Space') || this.touch.handbrake) handbrake = true;
@@ -102,10 +101,11 @@ export class InputManager {
       brake = Math.max(brake, gp.brake);
       if (Math.abs(gp.steer) > Math.abs(steer)) steer = gp.steer;
       handbrake = handbrake || gp.handbrake;
+      nitro = nitro || gp.nitro;
     }
 
-    const shiftUp = this.shiftUpPending || this.touch.shiftUpQueued;
-    const shiftDown = this.shiftDownPending || this.touch.shiftDownQueued;
+    const shiftUp = this.shiftUpPending || this.touch.shiftUpQueued || (gp.connected && gp.shiftUp);
+    const shiftDown = this.shiftDownPending || this.touch.shiftDownQueued || (gp.connected && gp.shiftDown);
     this.shiftUpPending = false;
     this.shiftDownPending = false;
     this.touch.shiftUpQueued = false;

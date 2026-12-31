@@ -180,12 +180,13 @@ export class ProjectApexGame {
   }
 
   private async bootAsync(): Promise<void> {
+   try {
     useApexStore.getState().setLoading(82, 'Loading player save');
     this.profile = await this.saveManager.loadProfile();
     if (this.disposed) return;
 
     useApexStore.getState().setLoading(90, 'Loading 3D map landmarks');
-    await this.world.loadRealMapModels();
+    await Promise.race([this.world.loadRealMapModels(), new Promise<void>((r)=>setTimeout(r,15000))]); // asset hang must not trap loading screen; procedural world is fallback
     if (this.disposed) return;
 
     if (this.profile.settings.autoQuality !== false) {
@@ -201,7 +202,7 @@ export class ProjectApexGame {
 
     this.applyAllSettings(this.profile.settings);
     this.spawnPlayerVehicle(this.profile.activeVehicleId, 0, 18, 0);
-    await this.playerMesh.readyPromise;
+    await Promise.race([this.playerMesh.readyPromise, new Promise<void>((r)=>setTimeout(r,15000))]);
     if (this.disposed) return;
     this.rebuildGarageVehicle(this.profile.activeVehicleId);
     this.garageShowcaseId = this.profile.activeVehicleId;
@@ -218,6 +219,13 @@ export class ProjectApexGame {
     this.initialized = true;
 
     this.loop.start();
+   } catch (err) {
+    console.error('APEX boot failed', err);
+    if (!this.disposed) {
+      useApexStore.getState().setWebglError('Startup hit an error — reload to retry. Your save was not overwritten.');
+      useApexStore.getState().setLoading(100, 'Startup error');
+    }
+   }
   }
 
   private buildGarageStage(): void {
@@ -766,14 +774,15 @@ export class ProjectApexGame {
   }
 
   public async resetSaveData(): Promise<void> {
-    this.profile = await this.saveManager.resetProfile();
+    const reset = await this.saveManager.resetProfile();
+    this.profile = reset.profile;
     this.races.abortRace();
     this.police.clearPursuit();
     this.applyAllSettings(this.profile.settings);
     this.spawnPlayerVehicle(this.profile.activeVehicleId, 0, 18, 0);
     this.rebuildGarageVehicle(this.profile.activeVehicleId);
     useApexStore.getState().setProfile(this.profile);
-    useApexStore.getState().showToast('Save data reset');
+    useApexStore.getState().showToast(reset.saved ? 'Save data reset' : 'Reset in memory only — storage unavailable, old save may return');
   }
 
   private commitProfile(): void {
@@ -784,7 +793,9 @@ export class ProjectApexGame {
   private scheduleSave(): void {
     if (this.saveDebounceTimer !== null) clearTimeout(this.saveDebounceTimer);
     this.saveDebounceTimer = window.setTimeout(() => {
-      void this.saveManager.saveProfile(this.profile);
+      void this.saveManager.saveProfile(this.profile).then((ok)=>{
+        if(!ok && !this.disposed) useApexStore.getState().showToast('Save failed — storage unavailable/full. Progress kept in memory only.');
+      });
       this.saveDebounceTimer = null;
     }, 350);
   }
@@ -1529,8 +1540,14 @@ export class ProjectApexGame {
   }
 
   public dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
+    if (this.saveDebounceTimer !== null) { clearTimeout(this.saveDebounceTimer); this.saveDebounceTimer = null; }
     this.loop.stop();
+    this.playerMesh?.dispose();
+    this.garageMesh?.dispose();
+    this.garageStageGroup.traverse((o)=>{ const m=o as THREE.Mesh; m.geometry?.dispose?.(); const mat=m.material as THREE.Material|THREE.Material[]|undefined; (Array.isArray(mat)?mat:mat?[mat]:[]).forEach((x)=>x.dispose()); });
+    this.scene.remove(this.garageStageGroup);
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleGlobalKey);
     this.input.dispose();
@@ -1540,6 +1557,7 @@ export class ProjectApexGame {
     this.world.dispose();
     this.particles.dispose();
     this.sky.dispose();
+    this.lighting.dispose();
     this.textures.dispose();
     this.audio.dispose();
     this.apexRenderer.dispose();

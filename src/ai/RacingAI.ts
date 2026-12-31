@@ -23,6 +23,11 @@ export class RacingAI {
   public finishTimeMs = 0;
   private stuckTimer = 0;
   private reverseTimer = 0;
+  private reverseAttempts = 0;
+  private respawnRequested = false;
+  private noProgressTimer = 0;
+  private bestDistToTarget = Number.POSITIVE_INFINITY;
+  private fastTimer = 0;
 
   constructor(name: string, personality: AIPersonality) {
     this.name = name;
@@ -36,6 +41,29 @@ export class RacingAI {
     this.finishTimeMs = 0;
     this.stuckTimer = 0;
     this.reverseTimer = 0;
+    this.reverseAttempts = 0;
+    this.respawnRequested = false;
+    this.noProgressTimer = 0;
+    this.bestDistToTarget = Number.POSITIVE_INFINITY;
+    this.fastTimer = 0;
+  }
+
+  /** True once when recovery has failed and RaceManager should respawn us. */
+  public consumeRespawnRequest(): boolean {
+    const requested = this.respawnRequested;
+    this.respawnRequested = false;
+    return requested;
+  }
+
+  /** Called by RaceManager after it has teleported the body back on route. */
+  public onRespawned(): void {
+    this.stuckTimer = 0;
+    this.reverseTimer = 0;
+    this.reverseAttempts = 0;
+    this.respawnRequested = false;
+    this.noProgressTimer = 0;
+    this.bestDistToTarget = Number.POSITIVE_INFINITY;
+    this.fastTimer = 0;
   }
 
   public computeInput(
@@ -46,56 +74,104 @@ export class RacingAI {
     elapsedMs: number,
     dt: number,
     laneOffset: number,
-    paceMul = 1.0
+    paceMul = 1.0,
+    rivals: Array<{ x: number; z: number; speedKmh: number }> = []
   ): VehicleControlInput {
     const out = emptyVehicleInput();
+    const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0;
     if (this.finished || waypoints.length === 0) {
       return out;
     }
+    // A non-finite body can never recover by driving; ask for a respawn.
+    if (!Number.isFinite(body.x) || !Number.isFinite(body.z) || !Number.isFinite(body.yaw)) {
+      this.respawnRequested = true;
+      return out;
+    }
 
-    // Recovery if stuck against a wall
+    // Recovery if stuck against a wall: reverse out twice (alternating
+    // lock); if that still fails, respawn on route instead of cycling
+    // reverse-into-the-same-wall forever.
     if (body.speedKmh < 4) {
-      this.stuckTimer += dt;
+      this.stuckTimer += safeDt;
       if (this.stuckTimer > 2.2) {
-        this.reverseTimer = 1.1;
         this.stuckTimer = 0;
+        if (this.reverseAttempts >= 2) {
+          this.respawnRequested = true;
+          return out;
+        }
+        this.reverseAttempts++;
+        this.reverseTimer = 1.1;
       }
     } else {
       this.stuckTimer = 0;
+      // Only sustained clean running clears recovery attempts; briefly
+      // exceeding 25 km/h on the way back into the same wall must not.
+      if (body.speedKmh > 25) {
+        this.fastTimer += safeDt;
+        if (this.fastTimer > 3) this.reverseAttempts = 0;
+      } else {
+        this.fastTimer = 0;
+      }
     }
     if (this.reverseTimer > 0) {
-      this.reverseTimer -= dt;
+      this.reverseTimer -= safeDt;
       out.brake = 0.85;
-      out.steer = 0.55;
+      out.steer = this.reverseAttempts % 2 === 0 ? -0.55 : 0.55;
       return out;
     }
 
     const tune = PERSONALITY_TUNE[this.personality];
-    const target = waypoints[this.waypointIndex % waypoints.length];
-    const next = waypoints[(this.waypointIndex + 1) % waypoints.length];
+    const laps = Number.isFinite(totalLaps) ? Math.max(1, Math.floor(totalLaps)) : 1;
+    this.waypointIndex =
+      ((Math.floor(this.waypointIndex) % waypoints.length) + waypoints.length) % waypoints.length;
+    const target = waypoints[this.waypointIndex];
 
-    const dist = Math.hypot(target.x - body.x, target.z - body.z);
+    let dist = Math.hypot(target.x - body.x, target.z - body.z);
     if (dist < 18) {
       if (isLoop) {
-        this.waypointIndex++;
-        if (this.waypointIndex >= waypoints.length) {
-          this.waypointIndex = 0;
-          if (this.lap >= totalLaps) {
+        // Lap/finish only at waypoint 0; passing the last waypoint just
+        // arms waypoint 0 as the next target (mirrors CheckpointSystem).
+        if (this.waypointIndex === 0) {
+          if (this.lap >= laps) {
             this.finished = true;
-            this.finishTimeMs = elapsedMs;
+            this.finishTimeMs = Number.isFinite(elapsedMs) ? elapsedMs : 0;
           } else {
             this.lap++;
+            this.waypointIndex = waypoints.length > 1 ? 1 : 0;
           }
+        } else {
+          this.waypointIndex = (this.waypointIndex + 1) % waypoints.length;
         }
       } else {
         if (this.waypointIndex >= waypoints.length - 1) {
           this.finished = true;
-          this.finishTimeMs = elapsedMs;
+          this.finishTimeMs = Number.isFinite(elapsedMs) ? elapsedMs : 0;
         } else {
           this.waypointIndex++;
         }
       }
+      this.noProgressTimer = 0;
+      this.bestDistToTarget = Number.POSITIVE_INFINITY;
+      if (this.finished) return out;
+      // Re-measure against the NEW target: braking/aim below must not use
+      // the distance (or corner) of the waypoint just passed.
+      const newTarget = waypoints[this.waypointIndex];
+      dist = Math.hypot(newTarget.x - body.x, newTarget.z - body.z);
     }
+
+    // Moving but making no progress (circling, wedged at speed, spun
+    // facing a wall and creeping): respawn rather than lose the race.
+    if (dist < this.bestDistToTarget - 3) {
+      this.bestDistToTarget = dist;
+      this.noProgressTimer = 0;
+    } else if (body.speedKmh >= 4) {
+      this.noProgressTimer += safeDt;
+      if (this.noProgressTimer > 14) {
+        this.respawnRequested = true;
+        return out;
+      }
+    }
+    const next = waypoints[(this.waypointIndex + 1) % waypoints.length];
 
     const activeWp = waypoints[this.waypointIndex % waypoints.length];
     const dx = activeWp.x - body.x;
@@ -103,8 +179,25 @@ export class RacingAI {
     const dirLen = Math.hypot(dx, dz) || 1;
     const perpX = -dz / dirLen;
     const perpZ = dx / dirLen;
-    const aimX = activeWp.x + perpX * (laneOffset + tune.aggroOffset * 0.4);
-    const aimZ = activeWp.z + perpZ * (laneOffset + tune.aggroOffset * 0.4);
+    // Phase 5 overtaking: nearest rival ahead in our lane shifts the aim
+    // point to the free side; very close + slower also lifts throttle.
+    let overtakeShift = 0; let liftThrottle = false; let brakeForRival = false;
+    const fwdX = Math.sin(body.yaw), fwdZ = Math.cos(body.yaw);
+    const rightX = Math.cos(body.yaw), rightZ = -Math.sin(body.yaw);
+    for (const r of rivals) {
+      if (!Number.isFinite(r.x) || !Number.isFinite(r.z)) continue;
+      const rx = r.x - body.x, rz = r.z - body.z;
+      const ahead = rx * fwdX + rz * fwdZ;
+      const lat = rx * rightX + rz * rightZ;
+      if (ahead > 3 && ahead < 20 && Math.abs(lat) < 3.2) {
+        overtakeShift = (lat >= 0 ? -3.6 : 3.6) * (this.personality === 'aggressive' ? 1.15 : 1);
+        if (ahead < 10 && r.speedKmh < body.speedKmh - 8) liftThrottle = true;
+        if (ahead < 6.5 && r.speedKmh < body.speedKmh - 25) brakeForRival = true;
+        break;
+      }
+    }
+    const aimX = activeWp.x + perpX * (laneOffset + tune.aggroOffset * 0.4 + overtakeShift);
+    const aimZ = activeWp.z + perpZ * (laneOffset + tune.aggroOffset * 0.4 + overtakeShift);
 
     const desiredYaw = Math.atan2(aimX - body.x, aimZ - body.z);
     const angleDiff = normalizeAngle(desiredYaw - body.yaw);
@@ -123,7 +216,9 @@ export class RacingAI {
       targetSpeedKmh = Math.min(targetSpeedKmh, 85);
     }
 
-    if (body.speedKmh < targetSpeedKmh) {
+    if (brakeForRival) { out.brake = Math.max(out.brake, 0.45); }
+    else if (liftThrottle) { out.throttle = Math.min(out.throttle, 0.3); }
+    if (body.speedKmh < targetSpeedKmh && !brakeForRival && !liftThrottle) {
       out.throttle = clamp((targetSpeedKmh - body.speedKmh) / 28, 0.35, 0.96);
     } else if (body.speedKmh > targetSpeedKmh + 14) {
       out.brake = 0.65;
@@ -134,8 +229,14 @@ export class RacingAI {
 
   public getProgressScore(body: VehiclePhysicsBody, waypoints: Waypoint[]): number {
     if (this.finished) return 1000000 - this.finishTimeMs * 0.001;
-    const wp = waypoints[this.waypointIndex % waypoints.length];
+    if (waypoints.length === 0) return 0;
+    const idx = ((this.waypointIndex % waypoints.length) + waypoints.length) % waypoints.length;
+    const wp = waypoints[idx];
     const dist = Math.hypot(wp.x - body.x, wp.z - body.z);
-    return this.lap * 10000 + this.waypointIndex * 500 - dist;
+    // Waypoint 0 is the END of a lap, not its start: it must score after
+    // the last waypoint of the same lap. Clamp the distance term so a
+    // long segment cannot outweigh a whole waypoint of progress.
+    const effectiveIdx = idx === 0 ? waypoints.length : idx;
+    return (this.lap - 1) * 10000 + effectiveIdx * 500 - Math.min(499, Number.isFinite(dist) ? dist : 499);
   }
 }

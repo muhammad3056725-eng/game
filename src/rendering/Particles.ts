@@ -11,6 +11,7 @@ interface SmokeParticle {
 }
 
 export class ParticleSystem {
+  private readonly scene: THREE.Scene;
   private smokePoints: THREE.Points;
   private smokeGeo: THREE.BufferGeometry;
   private smokeMat: THREE.PointsMaterial;
@@ -35,6 +36,10 @@ export class ParticleSystem {
   private rainOffsets: Float32Array;
 
   constructor(scene: THREE.Scene, smokeSprite: THREE.CanvasTexture, smokeCount = 96, rainCount = 900) {
+    this.scene = scene;
+    // A 0-sized pool made spawn*() divide by zero / index undefined.
+    smokeCount = Math.max(1, Math.floor(smokeCount) || 1);
+    rainCount = Math.max(0, Math.floor(rainCount) || 0);
     // Pooled smoke / tire spray
     this.smokePositions = new Float32Array(smokeCount * 3);
     this.smokeColors = new Float32Array(smokeCount * 3);
@@ -331,6 +336,7 @@ export class ParticleSystem {
   }
 
   public dispose(): void {
+    this.scene.remove(this.smokePoints, this.sparksPoints, this.rainLines);
     this.smokeGeo.dispose();
     this.smokeMat.dispose();
     this.sparkGeo.dispose();

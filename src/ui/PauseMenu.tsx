@@ -24,8 +24,8 @@ export function PauseMenu({ game }: PauseMenuProps) {
   ];
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-4">
-      <div className="w-full max-w-sm bg-[#0c1017] border border-white/12 p-6 space-y-4">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/72 p-3 sm:p-4 overflow-y-auto">
+      <div className="w-full max-w-sm max-h-full overflow-y-auto apex-scroll bg-[#0c1017] border border-white/12 p-4 sm:p-6 space-y-3 sm:space-y-4 my-auto">
         <div>
           <h2
             className="text-2xl font-bold text-white"
@@ -42,8 +42,12 @@ export function PauseMenu({ game }: PauseMenuProps) {
           {items.map((it) => (
             <button
               key={it.label}
-              onClick={it.action}
-              className={`w-full py-2.5 px-4 text-sm font-semibold cursor-pointer transition-colors ${
+              onClick={(e) => {
+                e.currentTarget.blur();
+                game.unlockAudio();
+                it.action();
+              }}
+              className={`w-full py-2 sm:py-2.5 px-4 text-sm font-semibold cursor-pointer transition-colors ${
                 it.primary
                   ? 'bg-amber-500 text-neutral-950 hover:bg-amber-400'
                   : 'bg-white/6 text-stone-100 hover:bg-white/14 border border-white/8'

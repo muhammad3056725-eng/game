@@ -277,6 +277,7 @@ export class VehicleAudio {
 
   private started = false;
   private lastTickTime = 0;
+  private loopSources: AudioBufferSourceNode[] = [];
 
   constructor(ctx: AudioContext, engineBus: GainNode, fxBus: GainNode) {
     this.ctx = ctx;
@@ -400,6 +401,7 @@ export class VehicleAudio {
     this.exhaustAirFilter.connect(this.exhaustAirGain);
     this.exhaustAirGain.connect(this.shaper);
     airSrc.start();
+    this.loopSources.push(airSrc);
 
     // Turbo spool jet whistle + induction hiss
     this.turboOsc = ctx.createOscillator();
@@ -423,6 +425,7 @@ export class VehicleAudio {
     this.turboAirFilter.connect(this.turboAirGain);
     this.turboAirGain.connect(this.cabinFilter);
     turboNoise.start();
+    this.loopSources.push(turboNoise);
 
     // Dual-band realistic rubber tire screech
     const scNoise = ctx.createBufferSource();
@@ -449,6 +452,7 @@ export class VehicleAudio {
     this.screechLowGain.connect(this.fxBus);
     this.screechHighGain.connect(this.fxBus);
     scNoise.start();
+    this.loopSources.push(scNoise);
 
     // Off-road gravel / dirt rolling rumble
     const grNoise = ctx.createBufferSource();
@@ -464,6 +468,7 @@ export class VehicleAudio {
     this.gravelFilter.connect(this.gravelGain);
     this.gravelGain.connect(this.fxBus);
     grNoise.start();
+    this.loopSources.push(grNoise);
 
     this.applyProfile(this.designId);
   }
@@ -514,6 +519,36 @@ export class VehicleAudio {
     this.turboOsc.start();
     this.started = true;
     this.lastTickTime = this.ctx.currentTime;
+  }
+
+  public dispose(): void {
+    const stop = (node: AudioScheduledSourceNode) => {
+      try {
+        node.stop();
+      } catch {
+        // Never started / already stopped.
+      }
+      try {
+        node.disconnect();
+      } catch {
+        // Already disconnected.
+      }
+    };
+    if (this.started) {
+      stop(this.oscPrimary);
+      stop(this.oscHarmonic);
+      stop(this.oscSub);
+      stop(this.oscLope);
+      stop(this.turboOsc);
+    }
+    for (const src of this.loopSources) stop(src);
+    this.loopSources = [];
+    try {
+      this.engineMaster.disconnect();
+    } catch {
+      // Already disconnected.
+    }
+    this.started = false;
   }
 
   public update(
@@ -668,6 +703,11 @@ export class VehicleAudio {
       src.connect(bp);
       bp.connect(g);
       g.connect(this.fxBus);
+      src.onended = () => {
+        src.disconnect();
+        bp.disconnect();
+        g.disconnect();
+      };
       src.start(t);
       src.stop(t + 0.075);
     }
@@ -690,6 +730,11 @@ export class VehicleAudio {
     src.connect(bp);
     bp.connect(g);
     g.connect(this.fxBus);
+    src.onended = () => {
+      src.disconnect();
+      bp.disconnect();
+      g.disconnect();
+    };
     src.start(t);
     src.stop(t + 0.095);
 
@@ -703,6 +748,10 @@ export class VehicleAudio {
     tg.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
     thump.connect(tg);
     tg.connect(this.fxBus);
+    thump.onended = () => {
+      thump.disconnect();
+      tg.disconnect();
+    };
     thump.start(t);
     thump.stop(t + 0.085);
   }
@@ -789,6 +838,11 @@ export class VehicleAudio {
     osc1.connect(g);
     osc2.connect(g);
     g.connect(this.fxBus);
+    osc2.onended = () => {
+      osc1.disconnect();
+      osc2.disconnect();
+      g.disconnect();
+    };
     osc1.start(now);
     osc2.start(now);
     osc1.stop(now + 0.3);

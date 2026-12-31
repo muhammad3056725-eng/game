@@ -43,6 +43,7 @@ export class CameraManager {
   }
 
   public setAspect(width: number, height: number): void {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
     this.camera.aspect = width / Math.max(1, height);
     this.camera.updateProjectionMatrix();
   }
@@ -99,10 +100,10 @@ export class CameraManager {
   }
 
   public snapToVehicle(body: VehiclePhysicsBody, pose?: { x: number; y: number; z: number; yaw: number }): void {
-    const px = pose ? pose.x : body.x;
-    const py = pose ? pose.y : body.y;
-    const pz = pose ? pose.z : body.z;
-    const yaw = pose ? pose.yaw : body.yaw;
+    const px = Number.isFinite(pose ? pose.x : body.x) ? (pose ? pose.x : body.x) : 0;
+    const py = Number.isFinite(pose ? pose.y : body.y) ? (pose ? pose.y : body.y) : 0;
+    const pz = Number.isFinite(pose ? pose.z : body.z) ? (pose ? pose.z : body.z) : 0;
+    const yaw = Number.isFinite(pose ? pose.yaw : body.yaw) ? (pose ? pose.yaw : body.yaw) : 0;
 
     this.camera.up.set(0, 1, 0);
     this.chase.reset(body, pose);
@@ -124,6 +125,7 @@ export class CameraManager {
   }
 
   public addGarageOrbitDelta(dx: number, dy: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
     if (this.garagePreset === 'interior') {
       this.targetGarageAngle = Math.max(-1.05, Math.min(1.05, this.targetGarageAngle - dx * 0.0045));
       this.targetGaragePitch = Math.max(-0.42, Math.min(0.32, this.targetGaragePitch + dy * 0.004));
@@ -134,6 +136,7 @@ export class CameraManager {
   }
 
   public addDrivingOrbitDelta(dx: number, dy: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
     this.drivingOrbitYaw -= dx * 0.005;
     this.drivingOrbitPitch = Math.max(0.08, Math.min(0.75, this.drivingOrbitPitch + dy * 0.004));
   }
@@ -158,6 +161,7 @@ export class CameraManager {
     groundHeightAt?: (x: number, z: number) => number,
     pose?: { x: number; y: number; z: number; yaw: number }
   ): void {
+    dt = Number.isFinite(dt) ? Math.min(0.16, Math.max(0.001, dt)) : 1 / 60;
     const inside = this.isInteriorMode();
     this.setNearPlane(inside ? 0.07 : 0.25);
 
@@ -238,6 +242,8 @@ export class CameraManager {
     vehicleYaw = 0,
     rideHeightOffset = 0
   ): void {
+    dt = Number.isFinite(dt) ? Math.min(0.16, Math.max(0.001, dt)) : 1 / 60;
+    if (!Number.isFinite(distance) || distance <= 0) distance = 6.8;
     this.camera.up.set(0, 1, 0);
     if (isInteriorView && interior) {
       this.setNearPlane(0.06);
@@ -265,7 +271,7 @@ export class CameraManager {
         center.y + dly,
         center.z - sinY * dlx + cosY * dlz
       );
-      const nextFov = damp(this.camera.fov, 66, 6, dt);
+      const nextFov = damp(cameraFovFallback(this.camera.fov), 66, 6, dt);
       if (Math.abs(nextFov - this.camera.fov) > 0.05) {
         this.camera.fov = nextFov;
         this.camera.updateProjectionMatrix();
@@ -296,7 +302,7 @@ export class CameraManager {
     this.camera.position.y = damp(this.camera.position.y, cy, 7, dt);
     this.camera.position.z = damp(this.camera.position.z, cz, 7, dt);
     this.camera.lookAt(center.x, center.y + (this.garagePreset === 'wheels' ? 0.45 : 0.78), center.z);
-    const nextFov = damp(this.camera.fov, this.garagePreset === 'wheels' ? 38 : 45, 5, dt);
+    const nextFov = damp(cameraFovFallback(this.camera.fov), this.garagePreset === 'wheels' ? 38 : 45, 5, dt);
     if (Math.abs(nextFov - this.camera.fov) > 0.05) {
       this.camera.fov = nextFov;
       this.camera.updateProjectionMatrix();

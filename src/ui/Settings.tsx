@@ -1,5 +1,5 @@
 import { ArrowLeft } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ProjectApexGame } from '../game/Game';
 import { HANDLING_PRESETS, TIME_OF_DAY_PRESETS, WEATHER_PRESETS } from '../game/GameConfig';
 import { useApexStore } from '../game/store';
@@ -14,16 +14,28 @@ export function Settings({ game }: SettingsProps) {
   const previousScreen = useApexStore((s) => s.previousScreen);
   const [confirmReset, setConfirmReset] = useState(false);
 
-  if (!profile) return null;
-  const s = profile.settings;
-
   const back = () => {
     game.setScreen(previousScreen === 'paused' ? 'paused' : 'menu');
   };
 
+  // Escape returns to wherever Settings was opened from (pause or menu);
+  // the global pause key only toggles playing/paused, so it did nothing here.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') back();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [game, previousScreen]);
+
+  if (!profile) return null;
+  const s = profile.settings;
+  const touchSensitivity = Number.isFinite(s.touchSensitivity) ? s.touchSensitivity : 1;
+
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-[#080a0f]/95 text-stone-100">
-      <header className="flex items-center justify-between px-6 py-4 border-b border-white/10">
+      <header className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-white/10 shrink-0">
         <div className="flex items-center gap-3">
           <button
             onClick={back}
@@ -41,7 +53,7 @@ export function Settings({ game }: SettingsProps) {
         </div>
       </header>
 
-      <main className="flex-1 overflow-y-auto apex-scroll p-6">
+      <main className="flex-1 min-h-0 overflow-y-auto apex-scroll p-4 sm:p-6">
         <div className="max-w-3xl mx-auto space-y-8">
           {/* Performance & Graphics */}
           <section className="space-y-3">
@@ -238,14 +250,14 @@ export function Settings({ game }: SettingsProps) {
             <div className="space-y-2">
               <div className="flex justify-between text-xs text-stone-300">
                 <span>Touch Sensitivity</span>
-                <span className="font-mono tabular-nums">{s.touchSensitivity.toFixed(1)}x</span>
+                <span className="font-mono tabular-nums">{touchSensitivity.toFixed(1)}x</span>
               </div>
               <input
                 type="range"
                 min={0.5}
                 max={1.5}
                 step={0.1}
-                value={s.touchSensitivity}
+                value={touchSensitivity}
                 onChange={(e) => game.updateSettings({ touchSensitivity: Number(e.target.value) })}
                 className="w-full accent-amber-500 cursor-pointer"
               />
@@ -260,14 +272,16 @@ export function Settings({ game }: SettingsProps) {
                 <div key={ch} className="space-y-1">
                   <div className="flex justify-between text-xs text-stone-300 capitalize">
                     <span>{ch}</span>
-                    <span className="font-mono tabular-nums">{Math.round(s.audio[ch] * 100)}%</span>
+                    <span className="font-mono tabular-nums">
+                      {Math.round((Number.isFinite(s.audio?.[ch]) ? s.audio[ch] : 0) * 100)}%
+                    </span>
                   </div>
                   <input
                     type="range"
                     min={0}
                     max={1}
                     step={0.05}
-                    value={s.audio[ch]}
+                    value={Number.isFinite(s.audio?.[ch]) ? s.audio[ch] : 0}
                     onChange={(e) =>
                       game.updateSettings({
                         audio: { ...s.audio, [ch]: Number(e.target.value) },
@@ -281,7 +295,7 @@ export function Settings({ game }: SettingsProps) {
           </section>
 
           {/* Safe Save Reset */}
-          <section className="pt-4 border-t border-white/10 flex items-center justify-between gap-4">
+          <section className="pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-4">
             <div>
               <div className="text-sm font-semibold text-white">Reset Saved Progress</div>
               <div className="text-xs text-stone-400">

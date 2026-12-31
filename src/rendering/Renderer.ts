@@ -25,6 +25,8 @@ export class ApexRenderer {
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private onContextLost?: () => void;
   private onContextRestored?: () => void;
+  private scene: THREE.Scene | null = null;
+  private shadowsEnabled: boolean;
 
   constructor(
     container: HTMLElement,
@@ -48,11 +50,12 @@ export class ApexRenderer {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && quality.shadowsEnabled;
+    this.renderer.shadowMap.type = this.isSoftwareGl ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap; // Phase 3 soft shadows
+    this.shadowsEnabled = !this.isSoftwareGl && quality.shadowsEnabled;
+    this.renderer.shadowMap.enabled = this.shadowsEnabled;
 
-    const width = container.clientWidth || window.innerWidth;
-    const height = container.clientHeight || window.innerHeight;
+    const width = Math.max(1, container.clientWidth || window.innerWidth || 1);
+    const height = Math.max(1, container.clientHeight || window.innerHeight || 1);
     this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, quality.pixelRatioCap)
@@ -65,7 +68,14 @@ export class ApexRenderer {
 
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleLost, false);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleRestored, false);
+    // Mobile URL-bar show/hide and pinch-zoom resize the visual viewport
+    // without always firing window resize; keep the drawing buffer in sync.
+    window.visualViewport?.addEventListener('resize', this.handleViewportResize);
   }
+
+  private handleViewportResize = (): void => {
+    this.resize();
+  };
 
   private handleLost = (e: Event): void => {
     e.preventDefault();
@@ -77,6 +87,7 @@ export class ApexRenderer {
   };
 
   public applyEnvironment(scene: THREE.Scene): void {
+    this.scene = scene;
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const room = new RoomEnvironment();
     if (this.envRenderTarget) {
@@ -84,6 +95,7 @@ export class ApexRenderer {
     }
     this.envRenderTarget = pmrem.fromScene(room, 0.04);
     scene.environment = this.envRenderTarget.texture;
+    scene.environmentIntensity = 0.85;
     room.dispose();
     pmrem.dispose();
   }
@@ -93,19 +105,32 @@ export class ApexRenderer {
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, cfg.pixelRatioCap)
     );
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && cfg.shadowsEnabled;
+    const nextShadows = !this.isSoftwareGl && cfg.shadowsEnabled;
+    if (nextShadows !== this.shadowsEnabled) {
+      this.shadowsEnabled = nextShadows;
+      this.renderer.shadowMap.enabled = nextShadows;
+      // Toggling shadowMap.enabled only takes effect after materials
+      // recompile; without this, quality changes kept the old shadow state.
+      this.scene?.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(mat)) mat.forEach((m) => (m.needsUpdate = true));
+        else if (mat) mat.needsUpdate = true;
+      });
+    }
     this.renderer.shadowMap.needsUpdate = true;
     this.resize();
   }
 
   public resize(): { width: number; height: number } {
-    const width = this.container.clientWidth || window.innerWidth;
-    const height = this.container.clientHeight || window.innerHeight;
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
     this.renderer.setSize(width, height, false);
     return { width, height };
   }
 
   public render(scene: THREE.Scene, camera: THREE.Camera): void {
+    this.scene = scene;
     this.renderer.render(scene, camera);
   }
 
@@ -127,12 +152,21 @@ export class ApexRenderer {
   }
 
   public dispose(): void {
+    window.visualViewport?.removeEventListener('resize', this.handleViewportResize);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleRestored);
+    if (this.scene && this.envRenderTarget && this.scene.environment === this.envRenderTarget.texture) {
+      this.scene.environment = null;
+    }
+    this.scene = null;
     this.envRenderTarget?.dispose();
+    this.envRenderTarget = null;
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
     }
+    // Actually release the GL context; dispose() alone leaves it alive and
+    // repeated mount/unmount exhausts the browser's context limit.
+    this.renderer.forceContextLoss();
   }
 }

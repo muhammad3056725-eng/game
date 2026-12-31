@@ -5,6 +5,7 @@ export class EnvironmentAudio {
   private windHighGain: GainNode;
   private windHighFilter: BiquadFilterNode;
   private rainGain: GainNode;
+  private sources: AudioBufferSourceNode[] = [];
 
   constructor(ctx: AudioContext, envBus: GainNode) {
     this.ctx = ctx;
@@ -35,6 +36,7 @@ export class EnvironmentAudio {
     this.windLowFilter.connect(this.windLowGain);
     this.windLowGain.connect(envBus);
     windLow.start();
+    this.sources.push(windLow);
 
     // High A-pillar / mirror whistle rush at fast speeds
     const windHigh = ctx.createBufferSource();
@@ -50,6 +52,7 @@ export class EnvironmentAudio {
     this.windHighFilter.connect(this.windHighGain);
     this.windHighGain.connect(envBus);
     windHigh.start();
+    this.sources.push(windHigh);
 
     // Crisp rain noise
     const rainSrc = ctx.createBufferSource();
@@ -65,6 +68,30 @@ export class EnvironmentAudio {
     rainFilter.connect(this.rainGain);
     this.rainGain.connect(envBus);
     rainSrc.start();
+    this.sources.push(rainSrc);
+  }
+
+  public dispose(): void {
+    for (const src of this.sources) {
+      try {
+        src.stop();
+      } catch {
+        // Already stopped.
+      }
+      try {
+        src.disconnect();
+      } catch {
+        // Already disconnected.
+      }
+    }
+    this.sources = [];
+    for (const node of [this.windLowGain, this.windHighGain, this.rainGain]) {
+      try {
+        node.disconnect();
+      } catch {
+        // Already disconnected.
+      }
+    }
   }
 
   public update(speedKmh: number, rainIntensity: number, active: boolean): void {

@@ -5,14 +5,23 @@ export class DayNightCycle {
   public preset: TimeOfDayPreset = 'goldenHour';
   public dynamicEnabled = false;
   public currentHour = 17.5;
+  private lastAppliedPreset: TimeOfDayPreset;
 
   constructor(preset: TimeOfDayPreset, dynamicEnabled: boolean) {
     this.preset = preset;
+    this.lastAppliedPreset = preset;
     this.dynamicEnabled = dynamicEnabled;
     this.currentHour = TIME_OF_DAY_PRESETS[preset].hour;
   }
 
   public setPreset(preset: TimeOfDayPreset): void {
+    // applyAllSettings() re-applies every setting on any change (audio
+    // slider, quality, ...). Re-applying the configured preset must not
+    // reset the clock, or the dynamic cycle jumps back to the start hour
+    // whenever an unrelated setting changes. Only a genuinely new pick
+    // (different from the last one applied) moves the clock.
+    if (preset === this.lastAppliedPreset) return;
+    this.lastAppliedPreset = preset;
     this.preset = preset;
     this.currentHour = TIME_OF_DAY_PRESETS[preset].hour;
   }

@@ -27,15 +27,34 @@ export function GameShell() {
   useEffect(() => {
     const el = mountRef.current;
     if (!el || gameRef.current) return;
-    const g = new ProjectApexGame(el);
+    let g: ProjectApexGame;
+    try {
+      g = new ProjectApexGame(el);
+    } catch {
+      // WebGL unavailable / context creation failed: surface it instead of
+      // crashing the whole React tree to a blank page.
+      useApexStore.getState().setWebglError('WebGL could not start on this device/browser.');
+      return;
+    }
     gameRef.current = g;
     setGameInstance(g);
     return () => {
       g.dispose();
-      gameRef.current = null;
+      if (gameRef.current === g) gameRef.current = null;
       setGameInstance(null);
     };
   }, []);
+
+  // Auto-pause when the tab/app is backgrounded mid-drive, so physics/audio
+  // don't resume with a huge step or keep sounding while hidden.
+  useEffect(() => {
+    if (!gameInstance || screen !== 'playing') return;
+    const onVisibility = () => {
+      if (document.hidden) gameInstance.setScreen('paused');
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [gameInstance, screen]);
 
   useEffect(() => {
     if (!toast) return;
@@ -44,7 +63,10 @@ export function GameShell() {
   }, [toast, clearToast]);
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#090b0f]">
+    <div
+      className="relative w-full h-full h-[100dvh] overflow-hidden bg-[#090b0f]"
+      onPointerDown={() => gameInstance?.unlockAudio()}
+    >
       {/* Isolated WebGL canvas mount container */}
       <div ref={mountRef} className="absolute inset-0 w-full h-full" />
 
@@ -60,25 +82,25 @@ export function GameShell() {
           <div className="mt-6 w-64 h-1 bg-white/12 overflow-hidden">
             <div
               className="h-full bg-amber-500 transition-all duration-300"
-              style={{ width: `${loadingProgress}%` }}
+              style={{ width: `${Math.min(100, Math.max(0, loadingProgress))}%` }}
             />
           </div>
-          <div className="mt-2.5 text-xs text-stone-400 font-mono tabular-nums">
-            {loadingStage} · {loadingProgress}%
+          <div className="mt-2.5 text-xs text-stone-400 font-mono tabular-nums text-center">
+            {loadingStage} · {Math.min(100, Math.max(0, Math.round(loadingProgress)))}%
           </div>
         </div>
       )}
 
       {/* WebGL Error Recovery */}
       {webglError && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-red-900/90 border border-red-400/50 px-4 py-2 text-xs text-white">
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-2rem)] text-center bg-red-900/90 border border-red-400/50 px-4 py-2 text-xs text-white">
           {webglError}
         </div>
       )}
 
       {/* Toast Notification */}
       {toast && screen !== 'loading' && (
-        <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-[#0d1118]/92 border border-amber-400/50 px-4 py-2 text-xs font-medium text-stone-100 whitespace-nowrap">
+        <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 w-max max-w-[calc(100vw-2rem)] text-center bg-[#0d1118]/92 border border-amber-400/50 px-4 py-2 text-xs font-medium text-stone-100">
           {toast.text}
         </div>
       )}
@@ -91,11 +113,11 @@ export function GameShell() {
       {gameInstance && screen === 'settings' && <Settings game={gameInstance} />}
       {gameInstance && screen === 'credits' && <CreditsModal game={gameInstance} />}
       {gameInstance && (screen === 'playing' || screen === 'paused') && (
-        <>
-          <RacingHUD game={gameInstance} />
-          <MobileControls game={gameInstance} />
-        </>
+        <RacingHUD game={gameInstance} />
       )}
+      {/* Touch pedals only while driving: under the pause overlay they showed
+          through and could leave a pedal latched on resume. */}
+      {gameInstance && screen === 'playing' && <MobileControls game={gameInstance} />}
       {gameInstance && screen === 'paused' && <PauseMenu game={gameInstance} />}
       {gameInstance && screen === 'results' && <RaceResultsView game={gameInstance} />}
     </div>

@@ -47,6 +47,7 @@ export class VehiclePhysicsBody {
   public tireSlip = 0;
   public nitro = 1.0; // 0..1 reserve
   public nitroActive = false;
+  private nitroDepleted = false; // latch: empty tank must refill before boost resumes (no micro-pulsing)
   public vy = 0;
   public airborne = false;
   public justLanded = false;
@@ -75,10 +76,14 @@ export class VehiclePhysicsBody {
 
   public setSpec(spec: EffectiveVehicleSpec): void {
     this.spec = spec;
-    this.rpm = clamp(this.rpm, spec.idleRpm, spec.maxRpm);
+    this.rpm = Number.isFinite(this.rpm) ? clamp(this.rpm, spec.idleRpm, spec.maxRpm) : spec.idleRpm;
   }
 
   public reset(x: number, y: number, z: number, yaw: number): void {
+    x = Number.isFinite(x) ? x : 0;
+    y = Number.isFinite(y) ? y : 0;
+    z = Number.isFinite(z) ? z : 0;
+    yaw = Number.isFinite(yaw) ? yaw : 0;
     this.x = x;
     this.y = y;
     this.z = z;
@@ -110,6 +115,7 @@ export class VehiclePhysicsBody {
     this.tireSlip = 0;
     this.nitro = 1.0;
     this.nitroActive = false;
+    this.nitroDepleted = false;
     this.vy = 0;
     this.airborne = false;
     this.justLanded = false;
@@ -148,6 +154,38 @@ export class VehiclePhysicsBody {
     wheelGroundHeights?: [number, number, number, number],
     holdStill = false
   ): void {
+    // dt/input/state sanitization: one NaN or a huge hitch must never poison
+    // the body permanently (clamp(NaN) is NaN, damp() then spreads it forever).
+    // PhysicsWorld substeps large dt; here we only bound a single integration.
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    dt = Math.min(dt, 0.05);
+    input = {
+      throttle: Number.isFinite(input?.throttle) ? clamp(input.throttle, 0, 1) : 0,
+      brake: Number.isFinite(input?.brake) ? clamp(input.brake, 0, 1) : 0,
+      steer: Number.isFinite(input?.steer) ? clamp(input.steer, -1, 1) : 0,
+      handbrake: Boolean(input?.handbrake),
+      nitro: Boolean(input?.nitro),
+      shiftUp: Boolean(input?.shiftUp),
+      shiftDown: Boolean(input?.shiftDown),
+    };
+    weatherGripMul = Number.isFinite(weatherGripMul) ? clamp(weatherGripMul, 0.2, 2) : 1;
+    groundHeight = Number.isFinite(groundHeight) ? groundHeight : this.y;
+    groundNormalX = Number.isFinite(groundNormalX) ? groundNormalX : 0;
+    groundNormalZ = Number.isFinite(groundNormalZ) ? groundNormalZ : 0;
+    if (!Number.isFinite(this.x) || !Number.isFinite(this.z) || !Number.isFinite(this.yaw)) {
+      this.x = Number.isFinite(this.x) ? this.x : 0;
+      this.z = Number.isFinite(this.z) ? this.z : 0;
+      this.yaw = Number.isFinite(this.yaw) ? this.yaw : 0;
+      this.vx = 0; this.vz = 0; this.vy = 0; this.angularVelY = 0;
+    }
+    if (!Number.isFinite(this.vx)) this.vx = 0;
+    if (!Number.isFinite(this.vz)) this.vz = 0;
+    if (!Number.isFinite(this.vy)) this.vy = 0;
+    if (!Number.isFinite(this.y)) this.y = groundHeight;
+    if (!Number.isFinite(this.rpm)) this.rpm = this.spec.idleRpm;
+    if (!Number.isFinite(this.nitro)) this.nitro = 0;
+    this.nitro = clamp(this.nitro, 0, 1);
+
     this.prev.x = this.x;
     this.prev.y = this.y;
     this.prev.z = this.z;
@@ -324,7 +362,12 @@ export class VehiclePhysicsBody {
       this.nitroActive = false;
     } else if (this.gear >= 1) {
       // Forward drive torque
-      const driveMul = this.shiftCooldown > 0.14 ? 0.35 : 1.0;
+      // Brake-throttle override: full brake must hold/ stop the car even with
+      // the gas floored (previously brake force was gated to >0.4 m/s, so
+      // W+S from standstill launched the car). Light trail-braking keeps
+      // partial drive.
+      const driveScale = clamp(1 - this.brakeApplied * 1.4, 0, 1);
+      const driveMul = (this.shiftCooldown > 0.14 ? 0.35 : 1.0) * driveScale;
       const wheelDriveForce = ((torque * gearRatio * spec.finalDrive * 0.88) / spec.wheelRadius) * driveMul;
       // Drivetrain traction bonus
       const maxTractionForce = spec.mass * 9.81 * totalGrip * (spec.drivetrain === 'AWD' ? 1.15 : 0.96);
@@ -333,32 +376,35 @@ export class VehiclePhysicsBody {
 
       // Extra low-speed arcade punch so acceleration feels thrilling
       if (absFwd < 12 && this.throttleApplied > 0.2) {
-        longForce += this.throttleApplied * spec.mass * (handlingMode === 'arcade' ? 3.2 : 1.6);
+        longForce += this.throttleApplied * driveScale * spec.mass * (handlingMode === 'arcade' ? 3.2 : 1.6);
       }
 
       // Nitro boost & launch surge
-      const wantsNitro = Boolean(input.nitro) && this.nitro > 0.04 && this.throttleApplied > 0.1;
+      const wantsNitro = Boolean(input.nitro) && !this.nitroDepleted && this.nitro > 0.02 && this.throttleApplied > 0.1 && this.brakeApplied < 0.35;
       const launchSurging = this.launchBoostTimer > 0 && this.throttleApplied > 0.2;
       this.nitroActive = wantsNitro || launchSurging;
       if (wantsNitro) {
         longForce += spec.mass * 9.2;
         this.nitro = Math.max(0, this.nitro - dt * 0.28);
+        if (this.nitro <= 0.02) this.nitroDepleted = true;
       } else if (launchSurging) {
         longForce += spec.mass * 7.4;
       } else {
         const recharge = this.isDrifting ? 0.16 : 0.045;
         this.nitro = Math.min(1, this.nitro + dt * recharge);
+        if (this.nitroDepleted && this.nitro >= 0.25) this.nitroDepleted = false;
       }
 
       if (this.slipstreamActive && this.forwardSpeed > 20) {
-        longForce += spec.mass * 2.25;
+        longForce += spec.mass * 2.25 * driveScale;
       }
 
       // Braking
-      if (this.brakeApplied > 0.01) {
-        if (this.forwardSpeed > 0.4) {
-          longForce -= spec.brakeForce * this.brakeApplied * (0.85 + 0.25 * assist.brakeAssist);
-        }
+      if (this.brakeApplied > 0.01 && this.forwardSpeed !== 0) {
+        // Oppose motion in either direction; the nextFwd clamps below stop
+        // the brake from pushing the car through zero into the other gear.
+        longForce -=
+          Math.sign(this.forwardSpeed) * spec.brakeForce * this.brakeApplied * (0.85 + 0.25 * assist.brakeAssist);
       }
     } else {
       this.nitroActive = false;
@@ -384,18 +430,24 @@ export class VehiclePhysicsBody {
       longForce -= Math.sign(this.forwardSpeed) * spec.mass * 1.35;
     }
 
+    // Phase 2: gravity along slope (unit ground normal points downhill
+    // horizontally). Uphill bleeds speed, downhill gains it; parked cars
+    // on a grade roll unless braking. No slope force while airborne.
+    const slopeAccelFwd = this.airborne ? 0 : 9.81 * clamp(groundNormalX * fwdX + groundNormalZ * fwdZ, -0.6, 0.6);
+    if (this.brakeApplied < 0.25 && !input.handbrake) longForce += spec.mass * slopeAccelFwd;
+
     // Cornering yaw rate & lateral tire friction
     const effLateralGrip = input.handbrake ? totalGrip * 0.36 : totalGrip * (1 + assist.lateralAssist * 0.25);
-    const turnRadiusFactor = absFwd > 0.4 ? Math.min(1, absFwd / 6.5) : 0;
-    const revSign = this.forwardSpeed >= -0.2 ? 1 : -1;
+    // Bicycle model already scales yaw with speed; the old extra /6.5 factor
+    // made it ~v^2, so parking-speed turns barely rotated the car.
+    const turnRadiusFactor = clamp(absFwd / 2.2, 0, 1);
 
-    // Bicycle-model target yaw rate scaled smoothly by grip & drift assist
+    // Signed speed: reversing naturally inverts yaw (no sign flip at -0.2 m/s).
     const desiredYawRate =
-      (this.steerAngle * Math.min(absFwd, 34) / (spec.wheelbase * 1.38)) *
-      revSign *
+      (this.steerAngle * clamp(this.forwardSpeed, -34, 34) / (spec.wheelbase * 1.38)) *
       (input.handbrake ? 1.42 : 1.0) *
       (0.84 + assist.driftAssist * 0.16) *
-      turnRadiusFactor;
+      turnRadiusFactor * (this.airborne ? 0.22 : 1);
 
     const maxYawByGrip =
       ((effLateralGrip * 9.81) / Math.max(absFwd, 7.5)) * (input.handbrake ? 1.35 : 1.08);
@@ -417,7 +469,7 @@ export class VehiclePhysicsBody {
     if (this.gear >= 1 && (this.brakeApplied > 0.05 || input.handbrake) && this.forwardSpeed >= 0 && nextFwd < 0) {
       nextFwd = 0;
     }
-    if (this.gear >= 1 && input.handbrake && this.forwardSpeed <= 0 && nextFwd > 0) {
+    if (this.gear >= 1 && (input.handbrake || this.brakeApplied > 0.05) && this.forwardSpeed <= 0 && nextFwd > 0) {
       nextFwd = 0;
     }
 
@@ -425,7 +477,9 @@ export class VehiclePhysicsBody {
     if (nextFwd < -26) nextFwd = -26;
 
     // Lateral friction (resists sideways slip; relaxes during handbrake/high-grip-loss drifts)
-    const latFrictionRate = input.handbrake
+    const latFrictionRate = this.airborne
+      ? 0.25
+      : input.handbrake
       ? 2.2
       : (4.8 + assist.stabilityControl * 5.2) * effLateralGrip;
     let nextLat = this.lateralSpeed * Math.exp(-latFrictionRate * dt);
@@ -439,7 +493,7 @@ export class VehiclePhysicsBody {
     const commandingMove =
       this.throttleApplied > 0.06 ||
       (this.gear === -1 && (manualTransmission ? this.throttleApplied > 0.06 : this.brakeApplied > 0.06));
-    if (!commandingMove && Math.abs(nextFwd) < 0.35 && Math.abs(nextLat) < 0.35) {
+    if (!commandingMove && Math.abs(slopeAccelFwd) < 0.35 && Math.abs(nextFwd) < 0.35 && Math.abs(nextLat) < 0.35) {
       nextFwd = 0;
       nextLat = 0;
       this.angularVelY = 0;
@@ -459,11 +513,11 @@ export class VehiclePhysicsBody {
     const bound = 1520;
     if (Math.abs(this.x) > bound) {
       this.x = Math.sign(this.x) * bound;
-      this.vx *= -0.35;
+      if (Math.sign(this.vx)===Math.sign(this.x)) this.vx *= -0.35;
     }
     if (Math.abs(this.z) > bound) {
       this.z = Math.sign(this.z) * bound;
-      this.vz *= -0.35;
+      if (Math.sign(this.vz)===Math.sign(this.z)) this.vz *= -0.35;
     }
 
     // Track ground height with hard floor contact (never sink below rising terrain or road slopes!)
@@ -474,6 +528,10 @@ export class VehiclePhysicsBody {
       if (this.y <= groundHeight) {
         if (this.vy < -3.5) {
           this.justLanded = true;
+          // Hard landing scrubs speed and compresses suspension (Phase 2).
+          const scrub = 1 - clamp((-this.vy - 3.5) * 0.022, 0, 0.2);
+          this.vx *= scrub; this.vz *= scrub;
+          this.suspCompressions = [0.1, 0.1, 0.1, 0.1];
         }
         this.y = groundHeight;
         this.vy = 0;
@@ -527,23 +585,28 @@ export class VehiclePhysicsBody {
     for (let c = 0; c < 4; c++) {
       let wheelDelta = 0;
       if (wheelGroundHeights) {
-        wheelDelta = clamp((wheelGroundHeights[c] - groundHeight) * 0.65, -0.1, 0.1);
+        wheelDelta = Number.isFinite(wheelGroundHeights[c])
+          ? clamp((wheelGroundHeights[c] - groundHeight) * 0.65, -0.1, 0.1)
+          : 0;
       }
       const target = targets[c] + wheelDelta;
       const force = (target - this.suspCompressions[c]) * springK - this.suspVel[c] * damperC;
-      this.suspVel[c] += force * dt;
+      this.suspVel[c] = clamp(this.suspVel[c] + force * dt, -3, 3);
       this.suspCompressions[c] = clamp(this.suspCompressions[c] + this.suspVel[c] * dt, -0.12, 0.12);
     }
 
     // Wheel spin & telemetry
     this.forwardSpeed = nextFwd;
     this.lateralSpeed = nextLat;
-    this.speedKmh = absFwd * 3.6;
-    this.wheelSpinRad += (nextFwd / spec.wheelRadius) * dt;
+    this.speedKmh = Math.abs(nextFwd) * 3.6;
+    // Wrap unbounded angles so float32 render rotation stays precise on
+    // long sessions (interpolation uses lerpAngle, wrap-safe).
+    this.wheelSpinRad = (this.wheelSpinRad + (nextFwd / spec.wheelRadius) * dt) % (Math.PI * 2);
+    this.yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw));
 
     const speedMag = Math.hypot(this.vx, this.vz);
     if (speedMag > 4.5) {
-      this.driftAngleDeg = Math.abs((Math.atan2(this.lateralSpeed, Math.max(2, absFwd)) * 180) / Math.PI);
+      this.driftAngleDeg = Math.abs((Math.atan2(this.lateralSpeed, Math.max(2, Math.abs(nextFwd))) * 180) / Math.PI);
     } else {
       this.driftAngleDeg = 0;
     }
@@ -556,6 +619,11 @@ export class VehiclePhysicsBody {
   }
 
   public applyStaticCollision(nx: number, nz: number, penetration: number, localHitX: number, localHitZ: number): void {
+    if (!Number.isFinite(nx) || !Number.isFinite(nz) || !Number.isFinite(penetration) || penetration <= 0) return;
+    const nLen = Math.hypot(nx, nz);
+    if (nLen < 0.0001) return;
+    nx /= nLen;
+    nz /= nLen;
     this.x += nx * penetration;
     this.z += nz * penetration;
     const vn = this.vx * nx + this.vz * nz;

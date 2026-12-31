@@ -86,7 +86,8 @@ export class GameLoop {
       this.accumulator -= FIXED_PHYSICS_DT;
       steps++;
     }
-    const alpha = this.accumulator / FIXED_PHYSICS_DT;
+    if (this.accumulator >= FIXED_PHYSICS_DT) this.accumulator = FIXED_PHYSICS_DT * 0.999;
+    const alpha = Math.min(1, Math.max(0, this.accumulator / FIXED_PHYSICS_DT));
 
     this.callbacks.onRender(frameDt, alpha);
     this.scheduleNext(true);

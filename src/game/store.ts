@@ -8,6 +8,11 @@ import {
   ScreenMode,
   VehicleCustomization,
 } from './types';
+import {
+  sanitizeCustomization,
+  sanitizeSettings,
+  validateAndMigrateProfile,
+} from '../progression/PlayerProfile';
 
 export interface ApexStoreState {
   screen: ScreenMode;
@@ -124,11 +129,15 @@ export const useApexStore = create<ApexStoreState>((set) => ({
 
   setLoading: (loadingProgress, loadingStage) => set({ loadingProgress, loadingStage }),
   setWebglError: (webglError) => set({ webglError }),
-  setProfile: (profile) =>
+  setProfile: (profile) => {
+    // The store is what the UI renders from; never let NaN credits or
+    // out-of-range upgrades reach it, whoever produced the profile.
+    const clean = validateAndMigrateProfile(profile);
     set({
-      profile,
-      selectedGarageVehicleId: profile.activeVehicleId,
-    }),
+      profile: clean,
+      selectedGarageVehicleId: clean.activeVehicleId,
+    });
+  },
   updateHud: (hud) => set({ hud }),
   setLastResult: (lastResult) => set({ lastResult }),
   setSelectedGarageVehicleId: (selectedGarageVehicleId) => set({ selectedGarageVehicleId }),
@@ -141,7 +150,11 @@ export const useApexStore = create<ApexStoreState>((set) => ({
       return {
         profile: {
           ...state.profile,
-          settings: { ...state.profile.settings, ...partial },
+          settings: sanitizeSettings({
+            ...state.profile.settings,
+            ...partial,
+            audio: { ...state.profile.settings.audio, ...(partial.audio ?? {}) },
+          }),
         },
       };
     }),
@@ -153,7 +166,7 @@ export const useApexStore = create<ApexStoreState>((set) => ({
           ...state.profile,
           customizations: {
             ...state.profile.customizations,
-            [vehicleId]: custom,
+            [vehicleId]: sanitizeCustomization(vehicleId, custom),
           },
         },
       };

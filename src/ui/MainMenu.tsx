@@ -50,12 +50,12 @@ export function MainMenu({ game }: MainMenuProps) {
   ];
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between overflow-y-auto">
+    <div className="fixed inset-0 z-20 flex flex-col justify-between overflow-y-auto overscroll-contain">
       {/* Subtle directional gradient scrim so left menu stays crisp over 3D car */}
       <div className="fixed inset-0 bg-gradient-to-r from-[#07090d]/92 via-[#07090d]/45 to-transparent pointer-events-none" />
 
       {/* Top subtle bar */}
-      <div className="relative z-10 flex items-center justify-between px-5 py-3 sm:px-10 sm:py-5 [@media(max-height:460px)]:py-2">
+      <div className="relative z-10 flex items-center justify-between gap-3 px-4 py-3 sm:px-10 sm:py-5 [@media(max-height:460px)]:py-2 shrink-0">
         <div className="flex items-center gap-3">
           <span
             className="text-base sm:text-xl font-bold tracking-[0.14em] text-stone-100 whitespace-nowrap"
@@ -66,9 +66,9 @@ export function MainMenu({ game }: MainMenuProps) {
         </div>
 
         {profile && (
-          <div className="flex items-center gap-3 sm:gap-5 text-xs sm:text-sm text-stone-300 tabular-nums font-mono">
-            <span>LVL {profile.level}</span>
-            <span className="text-stone-600" aria-hidden="true">/</span>
+          <div className="flex items-center gap-2 sm:gap-5 text-xs sm:text-sm text-stone-300 tabular-nums font-mono shrink-0">
+            <span className="hidden min-[380px]:inline">LVL {profile.level}</span>
+            <span className="hidden min-[380px]:inline text-stone-600" aria-hidden="true">/</span>
             <span className="text-amber-400 font-semibold">{profile.credits.toLocaleString()} CR</span>
             <span className="hidden sm:inline text-stone-600" aria-hidden="true">/</span>
             <span className="hidden sm:inline text-stone-300">{activeSpec.name}</span>
@@ -77,7 +77,7 @@ export function MainMenu({ game }: MainMenuProps) {
       </div>
 
       {/* Left vertical navigation stack leaving right 60% unobstructed for 3D car */}
-      <div className="relative z-10 pointer-events-auto flex flex-col gap-1.5 sm:gap-2 px-5 pb-4 sm:px-10 sm:pb-12 [@media(max-height:460px)]:pb-3 max-w-sm sm:max-w-md w-full">
+      <div className="relative z-10 flex flex-col gap-1.5 sm:gap-2 px-4 pb-4 sm:px-10 sm:pb-12 [@media(max-height:460px)]:pb-3 max-w-sm sm:max-w-md w-full shrink-0">
         <div className="mb-1.5 sm:mb-4 [@media(max-height:460px)]:mb-1">
           <h1
             className="text-2xl sm:text-5xl [@media(max-height:460px)]:text-2xl font-bold tracking-tight text-white leading-[1.05]"

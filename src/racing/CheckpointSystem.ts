@@ -66,7 +66,7 @@ export class CheckpointSystem {
 
   public start(waypoints: Waypoint[], laps: number, isLoop: boolean): void {
     this.waypoints = waypoints;
-    this.totalLaps = laps;
+    this.totalLaps = Number.isFinite(laps) ? Math.max(1, Math.floor(laps)) : 1;
     this.isLoop = isLoop;
     this.currentLap = 1;
     this.currentIndex = waypoints.length > 1 ? 1 : 0;
@@ -106,16 +106,21 @@ export class CheckpointSystem {
     const wp = this.getCurrentTarget();
     if (!wp) return { passed: false, finished: false, distance: 0 };
     const dist = Math.hypot(x - wp.x, z - wp.z);
+    if (!Number.isFinite(dist)) return { passed: false, finished: false, distance: 0 };
     if (dist <= this.gateRadius) {
       if (this.isLoop) {
-        this.currentIndex++;
-        if (this.currentIndex >= this.waypoints.length) {
-          this.currentIndex = 0;
+        // A lap only completes at waypoint 0 (start/finish). Passing the
+        // last waypoint merely arms waypoint 0 as the next target; the
+        // race must not finish / the lap must not roll over there.
+        if (this.currentIndex === 0) {
           if (this.currentLap >= this.totalLaps) {
             this.group.visible = false;
             return { passed: true, finished: true, distance: 0 };
           }
           this.currentLap++;
+          this.currentIndex = this.waypoints.length > 1 ? 1 : 0;
+        } else {
+          this.currentIndex = (this.currentIndex + 1) % this.waypoints.length;
         }
       } else {
         if (this.currentIndex >= this.waypoints.length - 1) {

@@ -32,7 +32,8 @@ export class WeatherSystem {
 
   public update(dt: number): WeatherConfig {
     const target = WEATHER_PRESETS[this.currentType];
-    const k = Math.min(1, dt * 1.4);
+    const safeDt = Number.isFinite(dt) ? Math.max(0, dt) : 0;
+    const k = Math.min(1, safeDt * 1.4);
     this.gripMultiplier = lerp(this.gripMultiplier, target.gripMultiplier, k);
     this.roadWetness = lerp(this.roadWetness, target.roadWetness, k);
     this.rainIntensity = lerp(this.rainIntensity, target.rainIntensity, k);

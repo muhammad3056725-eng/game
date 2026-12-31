@@ -89,7 +89,7 @@ export function CarCollection({ game }: CarCollectionProps) {
         </div>
       </header>
 
-      <div className="pointer-events-auto bg-[#090c12]/92 border-t border-white/10 px-3 sm:px-4 py-3 sm:py-4 overflow-x-auto apex-scroll">
+      <div className="pointer-events-auto bg-[#090c12]/92 border-t border-white/10 px-3 sm:px-4 py-3 sm:py-4 overflow-x-auto overflow-y-auto max-h-[62dvh] apex-scroll shrink-0">
         <div className="flex gap-3 min-w-max mx-auto max-w-6xl">
           {filtered.map((v) => {
             const owned = profile.ownedVehicles.includes(v.id);

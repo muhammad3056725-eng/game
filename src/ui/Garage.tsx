@@ -49,6 +49,7 @@ type GarageTab = 'paint' | 'body' | 'interior' | 'stance' | 'upgrades';
 
 export function Garage({ game }: GarageProps) {
   const profile = useApexStore((s) => s.profile);
+  const previousScreen = useApexStore((s) => s.previousScreen);
   const selectedId = useApexStore((s) => s.selectedGarageVehicleId);
   const [tab, setTab] = useState<GarageTab>('paint');
   const [collapsed, setCollapsed] = useState(false);
@@ -65,6 +66,26 @@ export function Garage({ game }: GarageProps) {
   useEffect(() => {
     setTierFilter(getVehicleSpec(selectedId).tier);
   }, [selectedId]);
+
+  // Return to wherever the garage was opened from. Always going to the menu
+  // abandoned a paused race / the collection the player came from.
+  const backTarget =
+    previousScreen === 'paused' || previousScreen === 'collection' || previousScreen === 'playing'
+      ? previousScreen
+      : 'menu';
+  const goBack = () => {
+    game.setGarageCameraPreset('overview');
+    game.setScreen(backTarget);
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') goBack();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [game, backTarget]);
 
   if (!profile) return null;
 
@@ -106,6 +127,11 @@ export function Garage({ game }: GarageProps) {
     dragging.current = true;
     lastX.current = e.clientX;
     lastY.current = e.clientY;
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // Pointer capture unsupported: pointerup/leave on the root still ends it.
+    }
   };
   const onPointerMove = (e: React.PointerEvent) => {
     if (!dragging.current) return;
@@ -146,6 +172,7 @@ export function Garage({ game }: GarageProps) {
     <div
       className="fixed inset-0 z-20 flex flex-col justify-between pointer-events-none"
       onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
       onPointerLeave={onPointerUp}
     >
       {/* Full-viewport drag surface to orbit 3D vehicle / look around interior */}
@@ -159,14 +186,11 @@ export function Garage({ game }: GarageProps) {
       <header className="relative z-10 pointer-events-auto flex items-center justify-between gap-4 px-4 sm:px-5 py-3 bg-[#0a0d12]/88 border-b border-white/10">
         <div className="flex items-center gap-3 min-w-0">
           <button
-            onClick={() => {
-              handleCam('overview');
-              game.setScreen('menu');
-            }}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-200 border border-white/12 hover:border-amber-400/60 cursor-pointer whitespace-nowrap"
+            onClick={goBack}
+            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-stone-200 border border-white/12 hover:border-amber-400/60 cursor-pointer whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            Menu
+            {backTarget === 'menu' ? 'Menu' : 'Back'}
           </button>
           <div className="min-w-0">
             <h2
@@ -198,7 +222,7 @@ export function Garage({ game }: GarageProps) {
             ))}
           </div>
 
-          <span className="font-mono text-xs sm:text-sm tabular-nums font-semibold text-amber-400 whitespace-nowrap">
+          <span className="hidden min-[420px]:inline font-mono text-xs sm:text-sm tabular-nums font-semibold text-amber-400 whitespace-nowrap">
             {profile.credits.toLocaleString()} CR
           </span>
           {owned ? (
@@ -291,7 +315,7 @@ export function Garage({ game }: GarageProps) {
         </button>
 
         {!collapsed && (
-          <div className="w-full max-w-5xl bg-[#0b0f16]/94 border border-white/12 p-3.5 sm:p-4">
+          <div className="w-full max-w-5xl max-h-[54dvh] overflow-y-auto apex-scroll bg-[#0b0f16]/94 border border-white/12 p-3.5 sm:p-4">
             <div className="flex flex-col lg:flex-row gap-4">
               {/* Left: tabs + options */}
               <div className="flex-1 min-w-0 space-y-3">

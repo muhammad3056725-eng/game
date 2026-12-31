@@ -13,6 +13,9 @@ interface PoliceUnit {
   mesh: VehicleMesh;
   body: VehiclePhysicsBody;
   active: boolean;
+  stuckTimer: number;
+  reverseTimer: number;
+  recoveryAttempts: number;
 }
 
 export class PoliceSystem {
@@ -21,6 +24,7 @@ export class PoliceSystem {
   public evading = false;
   public evadeTimer = 0;
   private heatScore = 0;
+  private lastUnitsInRange = 0;
   private readonly units: PoliceUnit[] = [];
   private readonly scene: THREE.Scene;
   private readonly terrain: TerrainSystem;
@@ -41,12 +45,13 @@ export class PoliceSystem {
       mesh.root.visible = false;
       scene.add(mesh.root);
       const body = new VehiclePhysicsBody(eff, 0, -50, 0, 0);
-      this.units.push({ mesh, body, active: false });
+      this.units.push({ mesh, body, active: false, stuckTimer: 0, reverseTimer: 0, recoveryAttempts: 0 });
     }
   }
 
   public triggerPursuitBoost(amount: number): void {
-    this.heatScore = Math.min(100, this.heatScore + amount);
+    if (!Number.isFinite(amount)) return;
+    this.heatScore = Math.max(0, Math.min(100, this.heatScore + amount));
     this.recalcHeat();
   }
 
@@ -56,8 +61,12 @@ export class PoliceSystem {
     this.heatScore = 0;
     this.evading = false;
     this.evadeTimer = 0;
+    this.lastUnitsInRange = 0;
     for (const u of this.units) {
       u.active = false;
+      u.stuckTimer = 0;
+      u.reverseTimer = 0;
+      u.recoveryAttempts = 0;
       u.mesh.root.visible = false;
     }
   }
@@ -89,14 +98,25 @@ export class PoliceSystem {
       return { hud: this.getHUDState(0), maxImpact: 0, hitBody: null };
     }
 
-    // Detect speeding or active street racing
+    dt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0;
+    if (!Number.isFinite(this.heatScore)) this.heatScore = 0;
+
+    // Detect speeding or active street racing; otherwise heat decays.
+    // The old active-and-slow branch was an empty comment, so once a
+    // pursuit started the heat score was frozen forever (units in range
+    // also blocked the evade timer) unless the player outran everyone.
     if (inRace) {
       this.heatScore = Math.min(100, this.heatScore + dt * 2.2);
     } else if (playerBody.speedKmh > 158) {
       this.heatScore = Math.min(100, this.heatScore + dt * 3.8);
-    } else if (this.active && playerBody.speedKmh < 120) {
-      // slowly calm down when not actively pursued closely
-    } else if (!this.active) {
+    } else if (this.active) {
+      // Calm driving cools heat: fast once units have lost the player,
+      // slow while they are still alongside, slowest just under the
+      // speeding threshold.
+      const base = playerBody.speedKmh < 60 ? 2.4 : playerBody.speedKmh < 120 ? 1.4 : 0.5;
+      const rate = this.lastUnitsInRange > 0 ? base * 0.35 : base;
+      this.heatScore = Math.max(0, this.heatScore - dt * rate);
+    } else {
       this.heatScore = Math.max(0, this.heatScore - dt * 2.0);
     }
     this.recalcHeat();
@@ -117,6 +137,9 @@ export class PoliceSystem {
           const sz = playerBody.z + Math.cos(angle) * dist;
           const sy = this.terrain.getHeightAt(sx, sz);
           u.body.reset(sx, sy, sz, playerBody.yaw);
+          u.stuckTimer = 0;
+          u.reverseTimer = 0;
+          u.recoveryAttempts = 0;
           u.active = true;
           u.mesh.root.visible = true;
         }
@@ -130,11 +153,46 @@ export class PoliceSystem {
         const desiredYaw = Math.atan2(dx, dz);
         const diff = normalizeAngle(desiredYaw - u.body.yaw);
 
+        // Stuck recovery: a unit wedged on scenery used to throttle
+        // against it forever (and, being 'in range', froze evasion).
+        // Reverse out once; if it wedges again, reposition behind the
+        // player like the far-away respawn below.
+        if (!Number.isFinite(u.body.x) || !Number.isFinite(u.body.z)) {
+          u.recoveryAttempts = 2;
+          u.stuckTimer = 99;
+        } else if (u.body.speedKmh < 4 && dist > 14) {
+          u.stuckTimer += dt;
+        } else {
+          u.stuckTimer = 0;
+          // Reaching the player proves recovery worked; merely getting
+          // back up to speed on the way into the same wall does not.
+          if (dist <= 14) u.recoveryAttempts = 0;
+        }
+        if (u.stuckTimer > 2.0 && u.reverseTimer <= 0) {
+          u.stuckTimer = 0;
+          if (u.recoveryAttempts >= 1) {
+            const ang = playerBody.yaw + Math.PI + (i - 1) * 0.45;
+            const sx = playerBody.x + Math.sin(ang) * (52 + i * 16);
+            const sz = playerBody.z + Math.cos(ang) * (52 + i * 16);
+            u.body.reset(sx, this.terrain.getHeightAt(sx, sz), sz, playerBody.yaw);
+            u.recoveryAttempts = 0;
+          } else {
+            u.recoveryAttempts++;
+            u.reverseTimer = 1.0;
+          }
+        }
+
         const input = emptyVehicleInput();
-        input.steer = clamp(diff * 2.0, -1, 1);
-        input.throttle = dist > 12 ? clamp(0.75 + this.heatLevel * 0.08, 0.7, 1.0) : 0.45;
-        if (Math.abs(diff) > 0.7 && u.body.speedKmh > 60) {
-          input.brake = 0.45;
+        if (u.reverseTimer > 0) {
+          u.reverseTimer -= dt;
+          input.brake = 0.85;
+          input.steer = -0.55;
+        } else {
+          input.steer = clamp(diff * 2.0, -1, 1);
+          input.throttle = dist > 12 ? clamp(0.75 + this.heatLevel * 0.08, 0.7, 1.0) : 0.45;
+          if (Math.abs(diff) > 0.7 && u.body.speedKmh > 60) {
+            input.brake = 0.45;
+          }
         }
 
         physics.stepVehicle(u.body, dt, input, 'arcade', 1.05, false);
@@ -194,6 +252,7 @@ export class PoliceSystem {
       }
     }
 
+    this.lastUnitsInRange = unitsInRange;
     return { hud: this.getHUDState(unitsInRange), maxImpact, hitBody };
   }
 

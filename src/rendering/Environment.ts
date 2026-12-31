@@ -13,8 +13,10 @@ export class EnvironmentSky {
   private readonly _horCol = new THREE.Color();
   private readonly _overcastTop = new THREE.Color(0x2a313c);
   private readonly _overcastHor = new THREE.Color(0x525c6b);
+  private readonly scene: THREE.Scene;
 
   constructor(scene: THREE.Scene, waterNormalMap?: THREE.CanvasTexture) {
+    this.scene = scene;
     this.waterBumpTex = waterNormalMap || null;
 
     const skyGeo = new THREE.SphereGeometry(3200, 24, 16);
@@ -158,6 +160,9 @@ export class EnvironmentSky {
   }
 
   public dispose(): void {
+    this.scene.remove(this.skyMesh, this.vistaRing, this.waterMesh);
+    // scene.background was aliased to our reusable horizon colour.
+    if (this.scene.background === this._horCol) this.scene.background = null;
     this.skyMesh.geometry.dispose();
     this.skyMaterial.dispose();
     this.vistaRing.geometry.dispose();

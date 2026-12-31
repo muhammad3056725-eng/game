@@ -7,6 +7,70 @@ import { TerrainSystem } from '../world/Terrain';
 import { CollisionSystem } from './CollisionSystem';
 import { VehiclePhysicsBody } from './VehiclePhysics';
 
+/**
+ * Capsule footprint of a vehicle: segment along its forward axis plus a
+ * radius of half the body width. A single centre circle (old model) let the
+ * nose/tail sink ~1 m into walls and other cars while the sides had an
+ * invisible margin; the capsule matches the actual rectangle closely.
+ */
+function capsuleOf(body: VehiclePhysicsBody): {
+  ax: number; az: number; bx: number; bz: number; radius: number; halfLen: number;
+} {
+  const radius = Math.max(0.35, (Number.isFinite(body.spec.width) ? body.spec.width : 1.8) * 0.5);
+  const halfLen = Math.max(radius, (Number.isFinite(body.spec.length) ? body.spec.length : 4.6) * 0.5);
+  const off = halfLen - radius;
+  const fx = Math.sin(body.yaw);
+  const fz = Math.cos(body.yaw);
+  return {
+    ax: body.x - fx * off,
+    az: body.z - fz * off,
+    bx: body.x + fx * off,
+    bz: body.z + fz * off,
+    radius,
+    halfLen,
+  };
+}
+
+/** Closest points between two 2D segments; returns delta from A to B. */
+function segmentDelta(
+  a: { ax: number; az: number; bx: number; bz: number },
+  b: { ax: number; az: number; bx: number; bz: number }
+): { dx: number; dz: number } {
+  const d1x = a.bx - a.ax;
+  const d1z = a.bz - a.az;
+  const d2x = b.bx - b.ax;
+  const d2z = b.bz - b.az;
+  const rx = a.ax - b.ax;
+  const rz = a.az - b.az;
+  const aSq = d1x * d1x + d1z * d1z;
+  const eSq = d2x * d2x + d2z * d2z;
+  const f = d2x * rx + d2z * rz;
+  let s: number;
+  let t: number;
+  if (aSq <= 1e-9 && eSq <= 1e-9) {
+    s = 0; t = 0;
+  } else if (aSq <= 1e-9) {
+    s = 0; t = clamp(f / eSq, 0, 1);
+  } else {
+    const c = d1x * rx + d1z * rz;
+    if (eSq <= 1e-9) {
+      t = 0; s = clamp(-c / aSq, 0, 1);
+    } else {
+      const bDot = d1x * d2x + d1z * d2z;
+      const denom = aSq * eSq - bDot * bDot;
+      s = denom > 1e-9 ? clamp((bDot * f - c * eSq) / denom, 0, 1) : 0;
+      t = (bDot * s + f) / eSq;
+      if (t < 0) { t = 0; s = clamp(-c / aSq, 0, 1); }
+      else if (t > 1) { t = 1; s = clamp((bDot - c) / aSq, 0, 1); }
+    }
+  }
+  const pax = a.ax + d1x * s;
+  const paz = a.az + d1z * s;
+  const pbx = b.ax + d2x * t;
+  const pbz = b.az + d2z * t;
+  return { dx: pbx - pax, dz: pbz - paz };
+}
+
 export class PhysicsWorld {
   public readonly collisions: CollisionSystem;
   public readonly roads: RoadNetwork;
@@ -19,6 +83,51 @@ export class PhysicsWorld {
   }
 
   public stepVehicle(
+    body: VehiclePhysicsBody,
+    dt: number,
+    input: VehicleControlInput,
+    handlingMode: HandlingMode,
+    weatherGripMul: number,
+    manualTransmission: boolean,
+    holdStill = false
+  ): { hitStatic: boolean; impactIntensity: number; hitBoostPad: boolean } {
+    if (!Number.isFinite(dt) || dt <= 0) {
+      return { hitStatic: false, impactIntensity: 0, hitBoostPad: false };
+    }
+    // Substep so neither a frame hitch nor top speed can tunnel through a
+    // thin wall: each substep integrates at most 1/60 s and moves < ~0.85 m.
+    const speed = Math.hypot(body.vx, body.vz);
+    const steps = clamp(
+      Math.ceil(Math.max(dt / (1 / 60), (speed * dt) / 0.85)),
+      1,
+      6
+    );
+    const subDt = dt / steps;
+    let hitStatic = false;
+    let impactIntensity = 0;
+    let hitBoostPad = false;
+    let justShifted = false;
+    let justLanded = false;
+    for (let i = 0; i < steps; i++) {
+      const res = this.stepVehicleOnce(
+        body, subDt, input, handlingMode, weatherGripMul, manualTransmission, holdStill
+      );
+      hitStatic = hitStatic || res.hitStatic;
+      impactIntensity = Math.max(impactIntensity, res.impactIntensity);
+      hitBoostPad = hitBoostPad || res.hitBoostPad;
+      // body.step() resets these flags each substep; preserve across them.
+      justShifted = justShifted || body.justShifted;
+      justLanded = justLanded || body.justLanded;
+    }
+    body.justShifted = justShifted;
+    body.justLanded = justLanded;
+    if (impactIntensity > 0) {
+      body.lastImpactIntensity = Math.max(body.lastImpactIntensity, impactIntensity);
+    }
+    return { hitStatic, impactIntensity, hitBoostPad };
+  }
+
+  private stepVehicleOnce(
     body: VehiclePhysicsBody,
     dt: number,
     input: VehicleControlInput,
@@ -49,9 +158,10 @@ export class PhysicsWorld {
       }
     }
 
-    // Downtown Nitro Boost Pads
+    // Downtown Nitro Boost Pads. Require actual forward motion: a car parked
+    // or reversing on a pad must not be launched every cooldown cycle.
     let hitBoostPad = false;
-    if (!holdStill && body.boostPadCooldown <= 0 && !body.airborne) {
+    if (!holdStill && body.boostPadCooldown <= 0 && !body.airborne && body.forwardSpeed > 3) {
       for (let i = 0; i < DOWNTOWN_BOOST_PADS.length; i++) {
         const pad = DOWNTOWN_BOOST_PADS[i];
         const dx = body.x - pad.x;
@@ -99,37 +209,76 @@ export class PhysicsWorld {
       if (body.vy < 0) body.vy = 0;
     }
 
-    const hit = this.collisions.resolveCircleVsStatic(
-      body.x,
-      body.z,
-      body.getBoundingRadius(),
-      body.yaw
-    );
-    if (hit) {
-      body.applyStaticCollision(hit.normalX, hit.normalZ, hit.penetration, hit.localHitX, hit.localHitZ);
-      return { hitStatic: true, impactIntensity: body.lastImpactIntensity, hitBoostPad };
+    // Multi-circle capsule vs static boxes. Resolve the deepest contact,
+    // then re-check: a corner formed by two boxes needs a second pass
+    // instead of being pushed into the neighbouring box until next frame.
+    const cap = capsuleOf(body);
+    const span = cap.halfLen - cap.radius;
+    const circleCount = span <= 0.01 ? 1 : Math.min(7, Math.ceil((span * 2) / (cap.radius * 1.1)) + 1);
+    let hitStatic = false;
+    let impactIntensity = 0;
+    for (let iter = 0; iter < 3; iter++) {
+      const fx = Math.sin(body.yaw);
+      const fz = Math.cos(body.yaw);
+      let best: ReturnType<CollisionSystem['resolveCircleVsStatic']> = null;
+      let bestOff = 0;
+      for (let c = 0; c < circleCount; c++) {
+        const off = circleCount === 1 ? 0 : -span + (2 * span * c) / (circleCount - 1);
+        const hit = this.collisions.resolveCircleVsStatic(
+          body.x + fx * off,
+          body.z + fz * off,
+          cap.radius,
+          body.yaw
+        );
+        if (hit && (!best || hit.penetration > best.penetration)) {
+          best = hit;
+          bestOff = off;
+        }
+      }
+      if (!best) break;
+      hitStatic = true;
+      // Report the hit location along the body (front circle => front damage)
+      const localHitZ = clamp(best.localHitZ * 0.5 + bestOff / cap.halfLen, -1, 1);
+      body.applyStaticCollision(best.normalX, best.normalZ, best.penetration, best.localHitX, localHitZ);
+      impactIntensity = Math.max(impactIntensity, body.lastImpactIntensity);
     }
-    return { hitStatic: false, impactIntensity: 0, hitBoostPad };
+    return { hitStatic, impactIntensity, hitBoostPad };
   }
 
   /**
-   * Elastic impulse collision between two dynamic vehicles.
+   * Elastic impulse collision between two dynamic vehicles (capsule vs capsule).
    */
   public resolveVehiclePair(a: VehiclePhysicsBody, b: VehiclePhysicsBody): number {
-    const dx = b.x - a.x;
-    const dz = b.z - a.z;
-    const minDist = a.getBoundingRadius() + b.getBoundingRadius();
+    if (![a.x, a.z, b.x, b.z, a.vx, a.vz, b.vx, b.vz].every(Number.isFinite)) return 0;
+    const capA = capsuleOf(a);
+    const capB = capsuleOf(b);
+    const minDist = capA.radius + capB.radius;
+    const { dx, dz } = segmentDelta(capA, capB);
     const distSq = dx * dx + dz * dz;
-    if (distSq >= minDist * minDist || distSq < 0.0001) return 0;
+    if (distSq >= minDist * minDist) return 0;
 
-    const dist = Math.sqrt(distSq);
-    const nx = dx / dist;
-    const nz = dz / dist;
+    let nx: number;
+    let nz: number;
+    let dist: number;
+    if (distSq > 0.0001) {
+      dist = Math.sqrt(distSq);
+      nx = dx / dist;
+      nz = dz / dist;
+    } else {
+      // Centres/segments coincide (spawn overlap): separate along A's
+      // forward axis instead of returning 0 and staying stuck forever.
+      dist = 0;
+      nx = Math.sin(a.yaw);
+      nz = Math.cos(a.yaw);
+      if (Math.hypot(nx, nz) < 0.0001) { nx = 1; nz = 0; }
+    }
     const overlap = minDist - dist;
 
-    const totalMass = a.spec.mass + b.spec.mass;
-    const ratioA = b.spec.mass / totalMass;
-    const ratioB = a.spec.mass / totalMass;
+    const massA = Math.max(1, a.spec.mass);
+    const massB = Math.max(1, b.spec.mass);
+    const totalMass = massA + massB;
+    const ratioA = massB / totalMass;
+    const ratioB = massA / totalMass;
 
     a.x -= nx * overlap * ratioA;
     a.z -= nz * overlap * ratioA;
@@ -142,14 +291,14 @@ export class PhysicsWorld {
     if (velAlongNormal > 0) return 0;
 
     const e = 0.35;
-    const j = (-(1 + e) * velAlongNormal) / (1 / a.spec.mass + 1 / b.spec.mass);
+    const j = (-(1 + e) * velAlongNormal) / (1 / massA + 1 / massB);
     const ix = j * nx;
     const iz = j * nz;
 
-    a.vx -= ix / a.spec.mass;
-    a.vz -= iz / a.spec.mass;
-    b.vx += ix / b.spec.mass;
-    b.vz += iz / b.spec.mass;
+    a.vx -= ix / massA;
+    a.vz -= iz / massA;
+    b.vx += ix / massB;
+    b.vz += iz / massB;
 
     const impact = Math.abs(velAlongNormal);
     a.lastImpactIntensity = Math.max(a.lastImpactIntensity, impact);

@@ -7,8 +7,8 @@ interface CreditsModalProps {
 
 export function CreditsModal({ game }: CreditsModalProps) {
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#080a0f]/92 p-4">
-      <div className="w-full max-w-md bg-[#0e121a] border border-white/12 p-6 space-y-5">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#080a0f]/92 p-3 sm:p-4 overflow-y-auto">
+      <div className="w-full max-w-md max-h-full overflow-y-auto apex-scroll bg-[#0e121a] border border-white/12 p-4 sm:p-6 space-y-5 my-auto">
         <div className="flex items-center justify-between">
           <h2
             className="text-2xl font-bold text-white"

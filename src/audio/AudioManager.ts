@@ -19,13 +19,36 @@ export class AudioManager {
   public unlocked = false;
 
   constructor(initial: AudioSettings) {
-    this.settings = { ...initial };
+    this.settings = AudioManager.sanitize(initial);
+  }
+
+  private static sanitize(s: AudioSettings): AudioSettings {
+    const clamp01 = (v: number | undefined, fallback: number) =>
+      typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : fallback;
+    return {
+      master: clamp01(s?.master, 0.75),
+      engine: clamp01(s?.engine, 0.85),
+      effects: clamp01(s?.effects, 0.8),
+      music: clamp01(s?.music, 0.5),
+      environment: clamp01(s?.environment, 0.65),
+    };
   }
 
   public unlock(): void {
-    if (this.unlocked) {
-      if (this.ctx?.state === 'suspended') {
-        void this.ctx.resume();
+    // A context already exists (possibly suspended/interrupted by the OS):
+    // resume that one instead of leaking a second AudioContext + node graph.
+    if (this.ctx && this.ctx.state !== 'closed') {
+      if (this.ctx.state !== 'running') {
+        void this.ctx
+          .resume()
+          .then(() => {
+            this.unlocked = this.ctx?.state === 'running';
+          })
+          .catch(() => {
+            this.unlocked = false;
+          });
+      } else {
+        this.unlocked = true;
       }
       return;
     }
@@ -62,12 +85,21 @@ export class AudioManager {
       this.vehicleAudio.start();
       this.envAudio = new EnvironmentAudio(this.ctx, this.envGain);
       this.applySettings(this.settings);
-      this.unlocked = true;
-      if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+      this.unlocked = this.ctx.state === 'running';
+      if (this.ctx.state !== 'running') {
+        void this.ctx
+          .resume()
+          .then(() => {
+            this.unlocked = this.ctx?.state === 'running';
+          })
+          .catch(() => {
+            this.unlocked = false;
+          });
       }
     } catch {
-      // Ignore audio failures gracefully
+      // Partial construction must not leak a half-built context that the
+      // next unlock() would either reuse broken or duplicate.
+      this.dispose();
     }
   }
 
@@ -78,16 +110,18 @@ export class AudioManager {
   }
 
   public applySettings(settings: AudioSettings): void {
-    this.settings = { ...settings };
+    // Clamp: a corrupted/legacy save must not push NaN/>1 gains into the graph.
+    this.settings = AudioManager.sanitize(settings);
     if (!this.ctx || !this.masterGain || !this.engineGain || !this.fxGain || !this.musicGain || !this.envGain) {
       return;
     }
+    const s = this.settings;
     const now = this.ctx.currentTime;
-    this.masterGain.gain.setTargetAtTime(settings.master, now, 0.04);
-    this.engineGain.gain.setTargetAtTime(settings.engine, now, 0.04);
-    this.fxGain.gain.setTargetAtTime(settings.effects, now, 0.04);
-    this.musicGain.gain.setTargetAtTime(settings.music, now, 0.04);
-    this.envGain.gain.setTargetAtTime(settings.environment, now, 0.04);
+    this.masterGain.gain.setTargetAtTime(s.master, now, 0.04);
+    this.engineGain.gain.setTargetAtTime(s.engine, now, 0.04);
+    this.fxGain.gain.setTargetAtTime(s.effects, now, 0.04);
+    this.musicGain.gain.setTargetAtTime(s.music, now, 0.04);
+    this.envGain.gain.setTargetAtTime(s.environment, now, 0.04);
   }
 
   public update(
@@ -126,9 +160,34 @@ export class AudioManager {
   }
 
   public dispose(): void {
-    if (this.ctx) {
-      void this.ctx.close();
-      this.ctx = null;
+    this.unlocked = false;
+    this.vehicleAudio?.dispose();
+    this.vehicleAudio = null;
+    this.envAudio?.dispose();
+    this.envAudio = null;
+    for (const node of [
+      this.engineGain,
+      this.fxGain,
+      this.musicGain,
+      this.envGain,
+      this.compressor,
+      this.masterGain,
+    ]) {
+      try {
+        node?.disconnect();
+      } catch {
+        // Already disconnected.
+      }
     }
+    this.compressor = null;
+    this.masterGain = null;
+    this.engineGain = null;
+    this.fxGain = null;
+    this.musicGain = null;
+    this.envGain = null;
+    if (this.ctx && this.ctx.state !== 'closed') {
+      void this.ctx.close().catch(() => undefined);
+    }
+    this.ctx = null;
   }
 }

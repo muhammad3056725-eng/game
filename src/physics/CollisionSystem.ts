@@ -31,6 +31,11 @@ export class CollisionSystem {
   }
 
   public addStaticBox(box: StaticBoxCollider): void {
+    // Reject non-finite geometry: an Infinity bound would loop forever
+    // filling grid cells; NaN would silently never collide.
+    if (![box.minX, box.maxX, box.minZ, box.maxZ].every(Number.isFinite)) return;
+    if (box.minX > box.maxX) [box.minX, box.maxX] = [box.maxX, box.minX];
+    if (box.minZ > box.maxZ) [box.minZ, box.maxZ] = [box.maxZ, box.minZ];
     if (this.boxes.has(box.id)) {
       this.removeStaticBox(box.id);
     }
@@ -76,6 +81,8 @@ export class CollisionSystem {
     radius: number,
     yaw: number
   ): CollisionHit | null {
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(radius) || radius <= 0) return null;
+    yaw = Number.isFinite(yaw) ? yaw : 0;
     const minCX = Math.floor((x - radius) / CELL_SIZE);
     const maxCX = Math.floor((x + radius) / CELL_SIZE);
     const minCZ = Math.floor((z - radius) / CELL_SIZE);
@@ -163,19 +170,29 @@ export class CollisionSystem {
   }
 
   public isPointBlocked(x: number, z: number, margin = 1.1): boolean {
-    const cx = Math.floor(x / CELL_SIZE);
-    const cz = Math.floor(z / CELL_SIZE);
-    const bucket = this.grid.get(this.cellKey(cx, cz));
-    if (!bucket) return false;
-    for (let i = 0; i < bucket.length; i++) {
-      const box = bucket[i];
-      if (
-        x > box.minX - margin &&
-        x < box.maxX + margin &&
-        z > box.minZ - margin &&
-        z < box.maxZ + margin
-      ) {
-        return true;
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
+    margin = Number.isFinite(margin) ? Math.max(0, margin) : 0;
+    // Scan every cell the margin square touches: a box ending just before a
+    // cell boundary must still block a point just past it (camera walls).
+    const minCX = Math.floor((x - margin) / CELL_SIZE);
+    const maxCX = Math.floor((x + margin) / CELL_SIZE);
+    const minCZ = Math.floor((z - margin) / CELL_SIZE);
+    const maxCZ = Math.floor((z + margin) / CELL_SIZE);
+    for (let cx = minCX; cx <= maxCX; cx++) {
+      for (let cz = minCZ; cz <= maxCZ; cz++) {
+        const bucket = this.grid.get(this.cellKey(cx, cz));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const box = bucket[i];
+          if (
+            x > box.minX - margin &&
+            x < box.maxX + margin &&
+            z > box.minZ - margin &&
+            z < box.maxZ + margin
+          ) {
+            return true;
+          }
+        }
       }
     }
     return false;

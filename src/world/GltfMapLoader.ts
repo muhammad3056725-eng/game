@@ -279,6 +279,46 @@ export async function loadMapModelCatalog(textures?: {
     dispose: () => {
       for (const g of allGeos) g.dispose();
       for (const m of allMats) m.dispose();
+      // Landmark scenes (cloned into the world) and the original extracted
+      // GLB scenes own geometries/materials that were never freed.
+      const seenGeo = new Set<THREE.BufferGeometry>();
+      const seenMat = new Set<THREE.Material>();
+      for (const scene of [
+        pineScene,
+        oakScene,
+        palmScene,
+        cypressScene,
+        rockScene,
+        towerScene,
+        glassTowerScene,
+        midriseScene,
+        hangarScene,
+        villaScene,
+        chaletScene,
+        barnScene,
+        lighthouseScene,
+        bridgePylonScene,
+        harborCraneScene,
+        servicePlazaScene,
+        damScene,
+        cargoShipScene,
+      ]) {
+        scene?.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (mesh.geometry && !seenGeo.has(mesh.geometry)) {
+            seenGeo.add(mesh.geometry);
+            mesh.geometry.dispose();
+          }
+          const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+          const mats = Array.isArray(mat) ? mat : mat ? [mat] : [];
+          for (const m of mats) {
+            if (!seenMat.has(m)) {
+              seenMat.add(m);
+              m.dispose();
+            }
+          }
+        });
+      }
     },
   };
 }

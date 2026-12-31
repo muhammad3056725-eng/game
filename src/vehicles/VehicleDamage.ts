@@ -12,7 +12,9 @@ export class VehicleDamage {
   };
 
   public applyImpact(localX: number, localZ: number, intensity: number): void {
-    const amount = Math.min(0.45, intensity * 0.032);
+    // NaN intensity would slip past the amount check and poison damage state.
+    if (!Number.isFinite(localX) || !Number.isFinite(localZ) || !Number.isFinite(intensity)) return;
+    const amount = Math.min(0.45, Math.max(0, intensity) * 0.032);
     if (amount < 0.03) return;
 
     if (localZ > 0.45) {

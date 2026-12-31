@@ -90,28 +90,53 @@ export class TrafficVehicle {
     others: TrafficVehicle[],
     nightFactor: number
   ): void {
-    // Check obstacle braking in front (player or other traffic)
-    let speedFactor = 1.0;
-    const fwdX = Math.sin(this.body.yaw);
-    const fwdZ = Math.cos(this.body.yaw);
+    dt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0;
+    if (!Number.isFinite(this.t)) this.t = 0.5;
+    if (!Number.isFinite(this.cruiseSpeed) || this.cruiseSpeed < 0) this.cruiseSpeed = 13.5;
 
-    const checkObstacle = (ox: number, oz: number, minDist: number) => {
+    // Check obstacle braking in front (player or other traffic).
+    // Forward is the segment travel direction, not body.yaw (which a
+    // collision may have knocked sideways and which is stale across a
+    // segment transition).
+    let speedFactor = 1.0;
+    const fwdX = this.forward ? this.segment.dirX : -this.segment.dirX;
+    const fwdZ = this.forward ? this.segment.dirZ : -this.segment.dirZ;
+    // Right-hand lane normal, matching computeWorldPose.
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+
+    const checkObstacle = (
+      ox: number,
+      oz: number,
+      obstacleYaw: number | null,
+      minDist: number
+    ) => {
       const rx = ox - this.body.x;
       const rz = oz - this.body.z;
+      // Longitudinal projection: only obstacles actually AHEAD count.
+      // proj > -2.5 used to brake (to a full stop) for vehicles behind
+      // or alongside, and (proj - 8) / minDist never reached 1 at
+      // minDist, so braking also snapped on discontinuously.
       const proj = rx * fwdX + rz * fwdZ;
-      if (proj > -2.5 && proj < minDist) {
-        const lat = Math.abs(rx * fwdZ - rz * fwdX);
-        if (lat < 4.2) {
-          speedFactor = Math.min(speedFactor, Math.max(0, (proj - 8.0) / minDist));
-        }
+      if (proj <= 0 || proj >= minDist) return;
+      const lat = Math.abs(rx * rightX + rz * rightZ);
+      if (lat >= 3.6) return;
+      // Oncoming traffic in its own lane is passing, not an obstacle;
+      // only a near head-on overlap (same lane) should brake us.
+      if (obstacleYaw !== null && lat > 2.2) {
+        const headingDot = Math.sin(obstacleYaw) * fwdX + Math.cos(obstacleYaw) * fwdZ;
+        if (headingDot < 0) return;
       }
+      const stopDist = 8.0;
+      const factor = Math.max(0, Math.min(1, (proj - stopDist) / Math.max(1, minDist - stopDist)));
+      speedFactor = Math.min(speedFactor, factor);
     };
 
-    checkObstacle(playerBody.x, playerBody.z, 24);
+    checkObstacle(playerBody.x, playerBody.z, null, 24);
     for (let i = 0; i < others.length; i++) {
       const o = others[i];
       if (o === this) continue;
-      checkObstacle(o.body.x, o.body.z, 16);
+      checkObstacle(o.body.x, o.body.z, o.body.yaw, 16);
     }
 
     this.stopped = speedFactor < 0.25;
@@ -119,6 +144,7 @@ export class TrafficVehicle {
     const dir = this.forward ? 1 : -1;
     this.t += (dir * speed * dt) / Math.max(10, this.segment.length);
 
+    let waitingAtNode = false;
     // Intersection transition (wait cleanly if player is parked right at the intersection)
     if (this.t >= 1 || this.t <= 0) {
       const arrivedNode = this.t >= 1 ? this.segment.b : this.segment.a;
@@ -126,6 +152,7 @@ export class TrafficVehicle {
       if (distPlayerNode < 9.5) {
         this.t = Math.max(0.02, Math.min(0.98, this.t));
         this.stopped = true;
+        waitingAtNode = true;
       } else {
         const choices = roads.adjacency.get(arrivedNode.id) || [];
         const nonBack = choices.filter((c) => c !== this.segment);
@@ -146,8 +173,11 @@ export class TrafficVehicle {
     this.body.y = pose.y;
     this.body.z = pose.z;
     this.body.yaw = pose.yaw;
-    this.body.vx = fwdX * speed;
-    this.body.vz = fwdZ * speed;
+    // Velocity along the NEW heading (segment may just have changed),
+    // and zero while held at a node instead of reporting cruise speed.
+    const effectiveSpeed = waitingAtNode ? 0 : speed;
+    this.body.vx = Math.sin(pose.yaw) * effectiveSpeed;
+    this.body.vz = Math.cos(pose.yaw) * effectiveSpeed;
     this.body.wheelSpinRad += (speed / this.body.spec.wheelRadius) * dt;
 
     this.mesh.root.position.set(pose.x, pose.y, pose.z);

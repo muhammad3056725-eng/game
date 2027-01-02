@@ -1,4 +1,4 @@
-import { HandlingMode, QualityProfile, RegionId, TimeOfDayPreset, WeatherType } from './types';
+import { HandlingMode, MapId, QualityProfile, RegionId, TimeOfDayPreset, WeatherType } from './types';
 
 export interface QualityConfig {
   pixelRatioCap: number;
@@ -304,15 +304,129 @@ export const REGION_INFO: Record<RegionId, { label: string; subtitle: string; ce
     accent: '#a3a3a3',
   },
   countryside: {
-    label: 'Red-Rock Valley & Farms',
-    subtitle: 'Desert mesas, canyon rally trails, and terraced farmlands',
+    label: 'Emerald Valley & Farms',
+    subtitle: 'Vineyard slopes, rolling meadows, and rural rally trails',
     centerX: -820,
     centerZ: -560,
-    accent: '#84cc16',
+    accent: '#22c55e',
+  },
+  futuristic: {
+    label: 'Nova Megastructure Sector',
+    subtitle: 'Elevated magnetic tracks, holographic plazas, and neon towers',
+    centerX: 1380,
+    centerZ: -1380,
+    accent: '#06b6d4',
+  },
+  desert: {
+    label: 'Sunscorch Canyon & Dunes',
+    subtitle: 'Golden dunes, red-rock sandstone arches, and dry riverbed jumps',
+    centerX: -1420,
+    centerZ: -1380,
+    accent: '#f59e0b',
   },
 };
 
 export const FIXED_PHYSICS_DT = 1 / 60;
 export const MAX_PHYSICS_STEPS = 4;
-export const WORLD_HALF_SIZE = 1600;
-export const CHUNK_SIZE = 200;
+export const WORLD_HALF_SIZE = 2000; // 4.0 x 4.0 km (16 km2) continuous world
+export const CHUNK_SIZE = 256; // 16 x 16 streaming chunks
+
+export interface MapTerrainSplatProfile {
+  snowStart: number;
+  snowFull: number;
+  sandBias: number;
+  slopeRockStart: number;
+  slopeRockFull: number;
+  rockTint: [number, number, number];
+}
+
+export interface MapDefinition {
+  id: MapId;
+  name: string;
+  tagline: string;
+  sizeLabel: string;
+  halfSize: number;
+  maxChunkIndex: number;
+  defaultTimeOfDay: TimeOfDayPreset;
+  defaultWeather: WeatherType;
+  accent: string;
+  spawnX: number;
+  spawnZ: number;
+  spawnYaw: number;
+  splat: MapTerrainSplatProfile;
+}
+
+export const MAP_DEFS: Record<MapId, MapDefinition> = {
+  'passo-sera': {
+    id: 'passo-sera',
+    name: 'Passo Sera Alpine',
+    tagline: 'Glaciated peaks, switchbacks, lit stone tunnels & gorge bridge',
+    sizeLabel: '2.56 × 2.56 km',
+    halfSize: 1280,
+    maxChunkIndex: 5,
+    defaultTimeOfDay: 'goldenHour',
+    defaultWeather: 'cloudy',
+    accent: '#94a3b8',
+    spawnX: 0,
+    spawnZ: 420,
+    spawnYaw: 0,
+    splat: {
+      snowStart: 32.0,
+      snowFull: 50.0,
+      sandBias: 0.0,
+      slopeRockStart: 0.86,
+      slopeRockFull: 0.58,
+      rockTint: [0.95, 0.97, 1.03],
+    },
+  },
+  'sunscorch-canyon': {
+    id: 'sunscorch-canyon',
+    name: 'Sunscorch Canyon',
+    tagline: 'Red-rock sandstone mesas, sweeping dunes & desert gorge sweepers',
+    sizeLabel: '2.56 × 2.56 km',
+    halfSize: 1280,
+    maxChunkIndex: 5,
+    defaultTimeOfDay: 'sunset',
+    defaultWeather: 'clear',
+    accent: '#f59e0b',
+    spawnX: 0,
+    spawnZ: 480,
+    spawnYaw: 0,
+    splat: {
+      snowStart: 999.0,
+      snowFull: 1020.0,
+      sandBias: 0.94,
+      slopeRockStart: 0.88,
+      slopeRockFull: 0.62,
+      rockTint: [1.24, 0.78, 0.55],
+    },
+  },
+  'apex-bay': {
+    id: 'apex-bay',
+    name: 'Apex Bay Metropolis',
+    tagline: 'Downtown towers, suspension bridge, harbor, desert & alpine edge',
+    sizeLabel: '4.0 × 4.0 km',
+    halfSize: 2000,
+    maxChunkIndex: 8,
+    defaultTimeOfDay: 'goldenHour',
+    defaultWeather: 'clear',
+    accent: '#06b6d4',
+    spawnX: 0,
+    spawnZ: 40,
+    spawnYaw: 0,
+    splat: {
+      snowStart: 38.0,
+      snowFull: 56.0,
+      sandBias: 0.0,
+      slopeRockStart: 0.84,
+      slopeRockFull: 0.56,
+      rockTint: [1.0, 1.0, 1.0],
+    },
+  },
+};
+
+export const MAP_LIST: MapDefinition[] = [
+  MAP_DEFS['passo-sera'],
+  MAP_DEFS['sunscorch-canyon'],
+  MAP_DEFS['apex-bay'],
+];

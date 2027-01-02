@@ -36,12 +36,16 @@ export type TimeOfDayPreset =
 
 export type WeatherType = 'clear' | 'cloudy' | 'rain' | 'heavyRain' | 'fog';
 
+export type MapId = 'passo-sera' | 'sunscorch-canyon' | 'apex-bay';
+
 export type RegionId =
   | 'downtown'
   | 'industrial'
   | 'coastal'
   | 'mountain'
-  | 'countryside';
+  | 'countryside'
+  | 'futuristic'
+  | 'desert';
 
 export type VehicleCategory =
   | 'Sports'
@@ -113,6 +117,7 @@ export interface AudioSettings {
 }
 
 export interface GameSettings {
+  selectedMapId?: MapId;
   quality: QualityProfile;
   autoQuality?: boolean;
   handling: HandlingMode;
@@ -261,6 +266,12 @@ export interface PlayerProfile {
   completedRaces: Record<string, { bestTimeMs: number; bestPosition: number; wins: number }>;
   bestDriftScores: Record<string, number>;
   discoveredRegions: RegionId[];
+  /** Apex shard ids collected (see features/ProgressionExtras COLLECTIBLES). */
+  collectibles?: string[];
+  /** Achievement ids unlocked (see features/ProgressionExtras ACHIEVEMENTS). */
+  achievements?: string[];
+  /** dateKey (YYYY-MM-DD) of the last claimed daily challenge. */
+  dailyClaimed?: string;
   totalDistanceKm: number;
   totalDriftScore: number;
   settings: GameSettings;

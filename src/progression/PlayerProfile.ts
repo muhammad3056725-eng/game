@@ -3,6 +3,7 @@ import { xpToLevel } from './Economy';
 import {
   DEFAULT_ACTIVE_VEHICLE_ID,
   getVehicleDefaultCustom,
+  resolveVehicleId,
   STARTER_VEHICLE_IDS,
   VEHICLE_REGISTRY,
 } from '../vehicles/VehicleRegistry';
@@ -11,6 +12,7 @@ export const SAVE_VERSION = 1;
 
 export function createDefaultSettings(): GameSettings {
   return {
+    selectedMapId: 'passo-sera',
     quality: 'medium',
     autoQuality: true,
     handling: 'arcade',
@@ -56,6 +58,8 @@ export function createDefaultProfile(): PlayerProfile {
     completedRaces: {},
     bestDriftScores: {},
     discoveredRegions: ['downtown'],
+    collectibles: [],
+    achievements: [],
     totalDistanceKm: 0,
     totalDriftScore: 0,
     settings: createDefaultSettings(),
@@ -105,6 +109,7 @@ export function sanitizeSettings(raw: unknown): GameSettings {
   const r = isRecord(raw) ? raw : {};
   const audio = isRecord(r.audio) ? r.audio : {};
   return {
+    selectedMapId: pickEnum(r.selectedMapId, ['passo-sera', 'sunscorch-canyon', 'apex-bay'] as const, 'passo-sera'),
     quality: pickEnum(r.quality, ['high', 'medium', 'low'] as const, def.quality),
     autoQuality: typeof r.autoQuality === 'boolean' ? r.autoQuality : def.autoQuality,
     handling: pickEnum(r.handling, ['arcade', 'sport', 'simulation'] as const, def.handling),
@@ -203,7 +208,10 @@ export function validateAndMigrateProfile(raw: unknown): PlayerProfile {
 
   const validIds = new Set(VEHICLE_REGISTRY.map((v) => v.id));
   const rawOwned = Array.isArray(r.ownedVehicles)
-    ? r.ownedVehicles.filter((x): x is string => typeof x === 'string' && validIds.has(x))
+    ? r.ownedVehicles
+        .filter((x): x is string => typeof x === 'string')
+        .map((x) => resolveVehicleId(x))
+        .filter((x) => validIds.has(x))
     : [];
   const ownedSet = new Set<string>(rawOwned);
   for (const sid of STARTER_VEHICLE_IDS) {
@@ -211,16 +219,19 @@ export function validateAndMigrateProfile(raw: unknown): PlayerProfile {
   }
   const owned = Array.from(ownedSet);
 
-  const activeId = typeof r.activeVehicleId === 'string' && owned.includes(r.activeVehicleId)
-    ? r.activeVehicleId
+  const resolvedActive = typeof r.activeVehicleId === 'string' ? resolveVehicleId(r.activeVehicleId) : '';
+  const activeId = resolvedActive && owned.includes(resolvedActive)
+    ? resolvedActive
     : DEFAULT_ACTIVE_VEHICLE_ID;
 
   const mergedCustomizations: Record<string, VehicleCustomization> = {
     ...def.customizations,
   };
   if (isRecord(r.customizations)) {
-    for (const [vid, rawCustom] of Object.entries(r.customizations)) {
+    for (const [rawVid, rawCustom] of Object.entries(r.customizations)) {
+      const vid = resolveVehicleId(rawVid);
       if (!validIds.has(vid) || !isRecord(rawCustom)) continue;
+      if (rawVid !== vid && mergedCustomizations[vid]) continue;
       mergedCustomizations[vid] = sanitizeCustomization(vid, rawCustom);
     }
   }
@@ -231,7 +242,14 @@ export function validateAndMigrateProfile(raw: unknown): PlayerProfile {
   }
 
   const mergedUnlockedParts: NonNullable<PlayerProfile['unlockedParts']> = {};
-  const rawParts = isRecord(r.unlockedParts) ? r.unlockedParts : {};
+  const rawParts: Record<string, unknown> = {};
+  if (isRecord(r.unlockedParts)) {
+    for (const [rawVid, val] of Object.entries(r.unlockedParts)) {
+      const vid = resolveVehicleId(rawVid);
+      if (rawVid !== vid && vid in rawParts) continue;
+      rawParts[vid] = val;
+    }
+  }
   for (const vid of owned) {
     const c = mergedCustomizations[vid];
     const existing = isRecord(rawParts[vid]) ? (rawParts[vid] as Record<string, unknown>) : {};
@@ -264,7 +282,7 @@ export function validateAndMigrateProfile(raw: unknown): PlayerProfile {
       .map(([eventId, v]) => [eventId, clampInt(v, 0, MAX_TOTAL_DRIFT_SCORE, 0)] as const)
   );
 
-  const validRegions: RegionId[] = ['downtown', 'industrial', 'coastal', 'mountain', 'countryside'];
+  const validRegions: RegionId[] = ['downtown', 'industrial', 'coastal', 'mountain', 'countryside', 'futuristic', 'desert'];
   const discovered = Array.isArray(r.discoveredRegions)
     ? Array.from(
         new Set(
@@ -291,6 +309,15 @@ export function validateAndMigrateProfile(raw: unknown): PlayerProfile {
     completedRaces,
     bestDriftScores,
     discoveredRegions: discovered,
+    collectibles: Array.isArray(r.collectibles)
+      ? Array.from(new Set(r.collectibles.filter((x): x is string => typeof x === 'string'))).slice(0, 500)
+      : [],
+    achievements: Array.isArray(r.achievements)
+      ? Array.from(new Set(r.achievements.filter((x): x is string => typeof x === 'string'))).slice(0, 500)
+      : [],
+    dailyClaimed: typeof r.dailyClaimed === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.dailyClaimed)
+      ? r.dailyClaimed
+      : undefined,
     totalDistanceKm: clampNum(r.totalDistanceKm, 0, MAX_TOTAL_DISTANCE_KM, 0),
     totalDriftScore: clampInt(r.totalDriftScore, 0, MAX_TOTAL_DRIFT_SCORE, 0),
     settings: sanitizeSettings(r.settings),

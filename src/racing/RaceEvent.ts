@@ -175,3 +175,45 @@ export const RACE_EVENTS: RaceEventDef[] = [
 export function getRaceEvent(id: string): RaceEventDef | undefined {
   return RACE_EVENTS.find((e) => e.id === id);
 }
+
+export interface CareerChapter {
+  id: string;
+  title: string;
+  subtitle: string;
+  rivalName: string;
+  rivalTagline: string;
+  rewardCredits: number;
+  eventIds: string[];
+}
+
+// Career chapters group the existing race events into a progression arc
+// for the Career screen; every eventId must resolve via getRaceEvent.
+export const CAREER_CHAPTERS: CareerChapter[] = [
+  {
+    id: 'ch1-city-lights',
+    title: 'Chapter 1 — City Lights',
+    subtitle: 'Make a name downtown and at the harbor.',
+    rivalName: 'Vex',
+    rivalTagline: 'Downtown’s self-styled king of the loop.',
+    rewardCredits: 25000,
+    eventIds: ['dt-apex-circuit', 'in-harbor-drag', 'in-dock-drift'],
+  },
+  {
+    id: 'ch2-open-road',
+    title: 'Chapter 2 — Open Road',
+    subtitle: 'Coast, summit and canyon: prove it outside the city.',
+    rivalName: 'Marisol',
+    rivalTagline: 'Unbeaten on the coastal viaduct.',
+    rewardCredits: 40000,
+    eventIds: ['co-pacific-sprint', 'mt-summit-climb', 'cs-rally-trial'],
+  },
+  {
+    id: 'ch3-grand-tour',
+    title: 'Chapter 3 — The Grand Tour',
+    subtitle: 'One race across all five regions for the island crown.',
+    rivalName: 'The Apex',
+    rivalTagline: 'Nobody has seen them lose.',
+    rewardCredits: 100000,
+    eventIds: ['apex-grand-tour'],
+  },
+];

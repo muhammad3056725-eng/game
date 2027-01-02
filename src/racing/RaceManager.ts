@@ -78,7 +78,7 @@ export class RaceManager {
       'blitzkrieg-m4',
       'banshee-hellhound',
       'veloce-stradale',
-      'diablo-countach',
+      'vespera-wedge',
       'rallye-quattro',
       'stallion-gt69',
     ];

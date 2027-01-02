@@ -1,6 +1,7 @@
-import { Car, ChevronRight, Flag, Settings, Trophy, Wrench } from 'lucide-react';
+import { Car, ChevronRight, Flag, MapPin, Settings, Trophy, Wrench } from 'lucide-react';
 import { useApexStore } from '../game/store';
 import { ProjectApexGame } from '../game/Game';
+import { MAP_DEFS, MAP_LIST } from '../game/GameConfig';
 import { getVehicleSpec } from '../vehicles/VehicleRegistry';
 
 interface MainMenuProps {
@@ -10,11 +11,13 @@ interface MainMenuProps {
 export function MainMenu({ game }: MainMenuProps) {
   const profile = useApexStore((s) => s.profile);
   const activeSpec = getVehicleSpec(profile?.activeVehicleId || 'apex-valkyrie');
+  const selectedMapId = profile?.settings?.selectedMapId ?? 'passo-sera';
+  const selectedMap = MAP_DEFS[selectedMapId];
 
   const menuActions = [
     {
       label: 'Free Roam',
-      desc: 'Explore all five regions of Apex City',
+      desc: `Launch into ${selectedMap.name} (${selectedMap.sizeLabel})`,
       icon: ChevronRight,
       primary: true,
       onClick: () => game.startFreeRoam(),
@@ -83,11 +86,37 @@ export function MainMenu({ game }: MainMenuProps) {
             className="text-2xl sm:text-5xl [@media(max-height:460px)]:text-2xl font-bold tracking-tight text-white leading-[1.05]"
             style={{ fontFamily: 'var(--font-display)', textWrap: 'balance' }}
           >
-            Apex City
+            {selectedMap.name}
           </h1>
           <p className="mt-1 sm:mt-2 text-xs sm:text-sm text-stone-300 max-w-sm [@media(max-height:460px)]:hidden">
-            Five connected regions from glass towers to coastal viaducts and alpine hairpins.
+            {selectedMap.tagline}
           </p>
+        </div>
+
+        <div className="mb-1.5 flex flex-col gap-1">
+          <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] uppercase tracking-[0.14em] text-stone-400">
+            <MapPin className="w-3 h-3 text-amber-400" />
+            Select Map
+          </div>
+          <div className="grid grid-cols-3 gap-1">
+            {MAP_LIST.map((m) => {
+              const active = m.id === selectedMapId;
+              return (
+                <button
+                  key={m.id}
+                  onClick={() => void game.switchMap(m.id)}
+                  className={`px-2 py-1.5 text-left border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-amber-500/20 border-amber-400 text-white'
+                      : 'bg-[#0e1219]/85 border-white/10 text-stone-300 hover:border-white/30'
+                  }`}
+                >
+                  <div className="text-[11px] font-semibold truncate">{m.name.split(' ')[0]}</div>
+                  <div className="text-[9px] text-stone-400 tabular-nums truncate">{m.sizeLabel}</div>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="flex flex-col gap-1.5 sm:gap-2">
@@ -137,7 +166,7 @@ export function MainMenu({ game }: MainMenuProps) {
               {Object.keys(profile?.completedRaces || {}).length} Events Cleared
             </span>
             <span aria-hidden="true">·</span>
-            <span>{profile?.discoveredRegions.length || 1}/5 Regions</span>
+            <span>3 Maps · {profile?.discoveredRegions.length || 1}/7 Regions</span>
           </div>
           <button
             onClick={() => game.setScreen('credits')}

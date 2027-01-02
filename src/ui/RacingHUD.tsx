@@ -373,13 +373,13 @@ export function RacingHUD({ game }: RacingHUDProps) {
               </div>
               <div className="flex justify-between gap-3">
                 <span className="text-stone-400">Draws</span>
-                <span className={hud.drawCalls < 150 ? 'text-emerald-400' : hud.drawCalls < 250 ? 'text-amber-400' : 'text-red-400'}>
+                <span className={hud.drawCalls < 200 ? 'text-emerald-400' : hud.drawCalls < 280 ? 'text-amber-400' : 'text-red-400'}>
                   {hud.drawCalls}
                 </span>
               </div>
               <div className="flex justify-between gap-3">
                 <span className="text-stone-400">Tris</span>
-                <span>{hud.triangles.toLocaleString()}</span>
+                <span className={hud.triangles < 500_000 ? 'text-emerald-400' : hud.triangles < 750_000 ? 'text-amber-400' : 'text-red-400'}>{hud.triangles.toLocaleString()}</span>
               </div>
               <div className="flex justify-between gap-3">
                 <span className="text-stone-400">Geo/Tex</span>

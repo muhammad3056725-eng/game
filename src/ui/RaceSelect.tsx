@@ -54,7 +54,7 @@ export function RaceSelect({ game }: RaceSelectProps) {
       </header>
 
       <div className="flex items-center gap-1 px-4 sm:px-6 py-3 border-b border-white/8 overflow-x-auto shrink-0">
-        {(['all', 'downtown', 'industrial', 'coastal', 'mountain', 'countryside'] as const).map(
+        {(['all', 'downtown', 'futuristic', 'industrial', 'coastal', 'mountain', 'desert', 'countryside'] as const).map(
           (reg) => (
             <button
               key={reg}

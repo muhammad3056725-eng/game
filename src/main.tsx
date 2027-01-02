@@ -9,5 +9,12 @@ if (!rootEl) {
   window.addEventListener('unhandledrejection', (e) => {
     console.error('Unhandled promise rejection', e.reason);
   });
+  if ('serviceWorker' in navigator && import.meta.env.PROD && (window.isSecureContext || location.hostname === 'localhost')) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch((err) => {
+        console.warn('Service worker registration skipped:', err);
+      });
+    });
+  }
   createRoot(rootEl).render(<App />);
 }

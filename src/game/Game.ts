@@ -26,11 +26,12 @@ import { DEFAULT_ACTIVE_VEHICLE_ID, getVehicleDefaultCustom, getVehicleSpec, VEH
 import { DayNightCycle } from '../world/DayNightCycle';
 import { WeatherSystem } from '../world/Weather';
 import { WorldManager } from '../world/WorldManager';
-import { MAX_PHYSICS_STEPS, QUALITY_PROFILES, REGION_INFO } from './GameConfig';
+import { MAP_DEFS, MAX_PHYSICS_STEPS, QUALITY_PROFILES, REGION_INFO } from './GameConfig';
 import { GameLoop } from './GameLoop';
 import { useApexStore } from './store';
 import {
   CameraMode,
+  MapId,
   GameSettings,
   GarageCameraPreset,
   GarageTheme,
@@ -140,7 +141,8 @@ export class ProjectApexGame {
     this.particles = new ParticleSystem(this.scene, this.textures.smokeSprite, q.smokePoolSize, q.rainCount);
 
     useApexStore.getState().setLoading(54, 'Constructing Apex City world');
-    this.world = new WorldManager(this.scene, this.textures, this.collisions, bootQuality, RACE_EVENTS);
+    const bootMapId: MapId = useApexStore.getState().profile?.settings?.selectedMapId ?? 'passo-sera';
+    this.world = new WorldManager(this.scene, this.textures, this.collisions, bootQuality, RACE_EVENTS, bootMapId);
     this.physics = new PhysicsWorld(this.collisions, this.world.roads, this.world.terrain);
     this.weather = new WeatherSystem('clear');
     this.dayNight = new DayNightCycle('goldenHour', false);
@@ -362,6 +364,62 @@ export class ProjectApexGame {
     } else if (screen === 'playing' && this.playerBody) {
       this.cameraMgr.snapToVehicle(this.playerBody);
     }
+  }
+
+  public getActiveMapId(): MapId {
+    return this.world.mapId;
+  }
+
+  public async switchMap(mapId: MapId): Promise<void> {
+    if (this.world.mapId === mapId) return;
+    const mapDef = MAP_DEFS[mapId];
+    const quality = useApexStore.getState().profile?.settings.quality ?? 'medium';
+
+    // Stop any running event & clear old world
+    this.races.abortRace();
+    this.police.clearPursuit();
+    this.traffic.dispose();
+    this.races.dispose();
+    this.world.dispose();
+
+    // Rebuild world & dependent systems for the new map
+    this.world = new WorldManager(this.scene, this.textures, this.collisions, quality, RACE_EVENTS, mapId);
+    this.physics = new PhysicsWorld(this.collisions, this.world.roads, this.world.terrain);
+    this.traffic = new TrafficManager(
+      this.scene,
+      this.world.roads,
+      this.world.terrain,
+      this.textures.contactShadow,
+      quality
+    );
+    this.police = new PoliceSystem(this.scene, this.world.terrain, this.textures.contactShadow);
+    this.races = new RaceManager(this.scene, this.world.terrain, this.textures.contactShadow);
+
+    // Apply map's signature lighting/weather mood & save selection
+    this.dayNight.setPreset(mapDef.defaultTimeOfDay);
+    this.weather.setWeather(mapDef.defaultWeather);
+    this.updateSettings({
+      selectedMapId: mapId,
+      timeOfDay: mapDef.defaultTimeOfDay,
+      weather: mapDef.defaultWeather,
+    });
+
+    // Place player at the new map's scenic spawn
+    if (this.playerBody) {
+      const sy = this.world.terrain.getHeightAt(mapDef.spawnX, mapDef.spawnZ);
+      this.playerBody.x = mapDef.spawnX;
+      this.playerBody.y = sy;
+      this.playerBody.z = mapDef.spawnZ;
+      this.playerBody.yaw = mapDef.spawnYaw;
+      this.playerBody.vx = 0;
+      this.playerBody.vy = 0;
+      this.playerBody.vz = 0;
+      this.world.updateStreaming(mapDef.spawnX, mapDef.spawnZ, true);
+      this.cameraMgr.snapToVehicle(this.playerBody);
+    }
+
+    useApexStore.getState().showToast(`Loaded ${mapDef.name} (${mapDef.sizeLabel})`);
+    await Promise.race([this.world.loadRealMapModels(), new Promise<void>((r) => setTimeout(r, 12000))]);
   }
 
   public startFreeRoam(): void {

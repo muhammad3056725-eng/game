@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BaseVehicleSpec } from './VehicleConfig';
 
@@ -36,6 +37,18 @@ export interface LoadedGltfCar {
 
 const gltfCache = new Map<string, Promise<THREE.Group>>();
 const loader = new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder);
+
+export type VehicleLodLevel = 'lod0' | 'lod1' | 'lod2';
+
+/**
+ * Resolves the GLB asset path for a given LOD level.
+ * Falls back to the primary LOD0 asset URL when unknown.
+ */
+export function resolveVehicleLodUrl(baseUrl: string, lod: VehicleLodLevel): string {
+  if (lod === 'lod0') return baseUrl;
+  return baseUrl.replace(/\.glb(\?.*)?$/i, `-${lod}.glb$1`);
+}
 
 function loadRawGltf(url: string): Promise<THREE.Group> {
   let cached = gltfCache.get(url);

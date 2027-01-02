@@ -15,6 +15,15 @@ export const VEHICLE_CLASS_TABS: VehicleClassTab[] = [
   { tier: 5, label: 'Heavy & Police', subtitle: 'Pursuit Cruisers & Heavy Rigs' },
 ];
 
+export const LEGACY_VEHICLE_ID_ALIASES: Record<string, string> = {
+  'diablo-countach': 'vespera-wedge',
+  'chiron-veyra': 'veyra-tempest',
+};
+
+export function resolveVehicleId(id: string): string {
+  return LEGACY_VEHICLE_ID_ALIASES[id] ?? id;
+}
+
 export const DEFAULT_ACTIVE_VEHICLE_ID = 'apex-valkyrie';
 export const STARTER_VEHICLE_IDS = ['apex-valkyrie', 'stallion-gt69'];
 
@@ -341,6 +350,7 @@ export const VEHICLE_REGISTRY: BaseVehicleSpec[] = [
     designId: 'supra',
     bodyArchetype: 'supra',
     soundType: 'jdm',
+    modelUrl: 'assets/models/solar-concept.glb',
     category: 'Japanese',
     silhouette: 'jdm',
     price: 58000,
@@ -386,6 +396,7 @@ export const VEHICLE_REGISTRY: BaseVehicleSpec[] = [
     designId: 'bmw',
     bodyArchetype: 'm4',
     soundType: 'jdm',
+    modelUrl: 'assets/models/blitzkrieg-m4.glb',
     category: 'European',
     silhouette: 'euro',
     price: 62000,
@@ -698,6 +709,7 @@ export const VEHICLE_REGISTRY: BaseVehicleSpec[] = [
     designId: 'ferrari',
     bodyArchetype: 'exotic488',
     soundType: 'hyper',
+    modelUrl: 'assets/models/veloce-stradale.glb',
     category: 'Supercar',
     silhouette: 'supercar',
     price: 145000,
@@ -733,14 +745,15 @@ export const VEHICLE_REGISTRY: BaseVehicleSpec[] = [
     accentColor: '#facc15',
   },
   {
-    id: 'diablo-countach',
-    name: 'Diablo Countach',
-    manufacturer: 'Diablo',
+    id: 'vespera-wedge',
+    name: 'Vespera Wedge',
+    manufacturer: 'Vespera',
     brandHomage: '1980s Wedge Poster Supercar',
     tier: 4,
     designId: 'lambo',
     bodyArchetype: 'wedge80s',
     soundType: 'hyper',
+    modelUrl: 'assets/models/vespera-wedge.glb',
     category: 'Supercar',
     silhouette: 'supercar',
     price: 165000,
@@ -777,14 +790,15 @@ export const VEHICLE_REGISTRY: BaseVehicleSpec[] = [
     accentColor: '#eab308',
   },
   {
-    id: 'chiron-veyra',
-    name: 'Chiron Veyra',
+    id: 'veyra-tempest',
+    name: 'Veyra Tempest',
     manufacturer: 'Veyra',
     brandHomage: 'Top-Speed Highway Hypercar',
     tier: 4,
     designId: 'hyper',
     bodyArchetype: 'chiron',
     soundType: 'hyper',
+    modelUrl: 'assets/models/veyra-tempest.glb',
     category: 'Hypercar',
     silhouette: 'hypercar',
     price: 280000,
@@ -1133,7 +1147,8 @@ export const POLICE_SPEC: BaseVehicleSpec =
   VEHICLE_REGISTRY.find((v) => v.id === 'precinct-interceptor') || VEHICLE_REGISTRY[0];
 
 export function getVehicleSpec(id: string): BaseVehicleSpec {
-  return VEHICLE_REGISTRY.find((v) => v.id === id) || VEHICLE_REGISTRY.find((v) => v.id === DEFAULT_ACTIVE_VEHICLE_ID) || VEHICLE_REGISTRY[0];
+  const resolved = resolveVehicleId(id);
+  return VEHICLE_REGISTRY.find((v) => v.id === resolved) || VEHICLE_REGISTRY.find((v) => v.id === DEFAULT_ACTIVE_VEHICLE_ID) || VEHICLE_REGISTRY[0];
 }
 
 export function getVehicleBaseStats(id: string): ComputedStats {

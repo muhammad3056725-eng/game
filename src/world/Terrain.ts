@@ -1,23 +1,103 @@
 import { clamp, fbm2D, lerp, smoothstep } from '../utils/MathUtils';
+import { MapId } from '../game/types';
 import { RoadNetwork } from './RoadNetwork';
 
 const GRID_RES = 512;
-const GRID_MIN = -1700;
-const GRID_MAX = 1700;
+const GRID_MIN = -2100;
+const GRID_MAX = 2100;
 const GRID_SPAN = GRID_MAX - GRID_MIN;
 const GRID_STEP = GRID_SPAN / (GRID_RES - 1);
 
 export class TerrainSystem {
+  public readonly mapId: MapId;
   private readonly roads: RoadNetwork;
   private readonly noiseGrid: Float32Array;
 
-  constructor(roads: RoadNetwork) {
+  constructor(roads: RoadNetwork, mapId: MapId = 'apex-bay') {
     this.roads = roads;
+    this.mapId = mapId;
     this.noiseGrid = new Float32Array(GRID_RES * GRID_RES);
     this.bakeNoiseGrid();
   }
 
+  private computePassoSeraHeight(x: number, z: number): number {
+    // Domain-warped alpine massif surrounding a glacial valley & southern alpine lake
+    const warpX = fbm2D(x * 0.0018 + 2.4, z * 0.0018 - 3.1, 2) * 95;
+    const warpZ = fbm2D(x * 0.0018 - 4.7, z * 0.0018 + 1.9, 2) * 95;
+    const wx = x + warpX;
+    const wz = z + warpZ;
+
+    // Dramatic glaciated amphitheater rising north, west, and east
+    const distFromValley = Math.hypot(wx * 0.85, (wz - 360) * 0.72);
+    const amphitheater = smoothstep(260, 1080, distFromValley);
+    const northMassif = smoothstep(180, -960, wz);
+
+    const macro = fbm2D(wx * 0.0024 + 8.1, wz * 0.0024 - 5.2, 4);
+    const ridge1 = 1.0 - Math.abs(fbm2D(wx * 0.0042 - 3.0, wz * 0.0042 + 9.0, 3) * 2.0 - 1.0);
+    const ridge2 = 1.0 - Math.abs(fbm2D(wx * 0.0108 + 1.7, wz * 0.0108 - 4.3, 3) * 2.0 - 1.0);
+    const sharpPeaks = Math.pow(ridge1, 1.75) * 0.85 + Math.pow(ridge2, 2.1) * 0.38;
+
+    let h = 3.0 + (macro - 0.35) * 6.0;
+    h += Math.max(amphitheater * 0.88, northMassif) * (16 + macro * 34 + sharpPeaks * 48);
+
+    // Sinuous glacial river gorge cutting north-south around x=220
+    const riverX = 220 + Math.sin(z * 0.0052) * 65;
+    const riverCut = smoothstep(-760, -280, z) * (1 - smoothstep(24, 58, Math.abs(x - riverX)));
+
+    // Southern alpine lake (z > 960)
+    const southLake = smoothstep(880, 1080, wz + Math.sin(x * 0.004) * 55);
+    const waterCut = Math.max(riverCut * 0.94, southLake);
+    h = lerp(h, -4.4, waterCut);
+
+    // Keep immediate spawn valley terrace smooth
+    const valleyPad = 1 - smoothstep(90, 210, Math.hypot(x, z - 420));
+    h = lerp(h, 4.0, valleyPad);
+    return h;
+  }
+
+  private computeSunscorchCanyonHeight(x: number, z: number): number {
+    // Domain-warped red-rock sandstone mesas, dry gorge & sweeping golden dunes
+    const warpX = fbm2D(x * 0.0015 + 7.2, z * 0.0015 - 2.8, 2) * 75;
+    const warpZ = fbm2D(x * 0.0015 - 3.9, z * 0.0015 + 6.1, 2) * 75;
+    const wx = x + warpX;
+    const wz = z + warpZ;
+
+    // Stepped sandstone mesa plateaus across the map
+    const mesaNoise = fbm2D(wx * 0.0027 + 14.0, wz * 0.0027 - 11.0, 3);
+    const terrace1 = smoothstep(0.42, 0.50, mesaNoise) * 18.0;
+    const terrace2 = smoothstep(0.58, 0.65, mesaNoise) * 19.0;
+    const terrace3 = smoothstep(0.73, 0.79, mesaNoise) * 17.0;
+    const mesaHeight = terrace1 + terrace2 + terrace3;
+
+    // sweeping wind-carved sand dunes in south & outer basins
+    const duneWaves =
+      Math.sin(wx * 0.0095 + wz * 0.0055) * 4.8 +
+      Math.cos(wx * 0.0052 - wz * 0.011) * 3.2;
+    const microRipple = (fbm2D(wx * 0.006, wz * 0.006, 2) - 0.5) * 3.5;
+
+    // Central canyon floor cut along x=0 so the highway sprints through towering cliffs
+    const canyonX = Math.sin(z * 0.0038) * 68;
+    const canyonFloor = 1 - smoothstep(42, 130, Math.abs(x - canyonX));
+    const canyonSpan = 1 - smoothstep(520, 960, Math.abs(z + 120));
+    const canyonMask = canyonFloor * canyonSpan;
+
+    let h = 4.0 + duneWaves + microRipple + mesaHeight * (1 - canyonMask * 0.92);
+
+    // Outer perimeter canyon rim walls framing the horizon
+    const rimDist = Math.max(Math.abs(x), Math.abs(z));
+    const rim = smoothstep(960, 1280, rimDist);
+    h += rim * (24 + mesaNoise * 32);
+
+    // Flat spawn apron around (0, 480)
+    const spawnPad = 1 - smoothstep(85, 195, Math.hypot(x, z - 480));
+    h = lerp(h, 4.0, spawnPad);
+    return h;
+  }
+
   private computeAnalyticalNoise(x: number, z: number): number {
+    if (this.mapId === 'passo-sera') return this.computePassoSeraHeight(x, z);
+    if (this.mapId === 'sunscorch-canyon') return this.computeSunscorchCanyonHeight(x, z);
+
     // Domain-warped organic geological shaping
     const warpX = fbm2D(x * 0.0016 + 3.1, z * 0.0016 - 1.7, 2) * 85;
     const warpZ = fbm2D(x * 0.0016 - 5.4, z * 0.0016 + 4.2, 2) * 85;
@@ -37,7 +117,8 @@ export class TerrainSystem {
     const mountainFactor = smoothstep(-340, -980, wz) * (1 - smoothstep(480, 920, Math.abs(wx - 160)));
     const macro = fbm2D(wx * 0.0028 + 10, wz * 0.0028 - 7, 4);
     const ridgeNoise = 1.0 - Math.abs(fbm2D(wx * 0.0048 - 4, wz * 0.0048 + 12, 3) * 2.0 - 1.0);
-    const sharpPeaks = Math.pow(ridgeNoise, 1.5);
+    const ridgeDetail = 1.0 - Math.abs(fbm2D(wx * 0.0115 + 2.3, wz * 0.0115 - 6.1, 3) * 2.0 - 1.0);
+    const sharpPeaks = Math.pow(ridgeNoise, 1.85) * 0.8 + Math.pow(ridgeDetail, 2.0) * 0.35;
     const valleyCarve = smoothstep(0.28, 0.72, Math.abs(Math.sin(wx * 0.0065 + wz * 0.0038)));
 
     // 3. Northwest Red-Rock Canyon & Terraced Sandstone Mesas (x < -560, z < -460)
@@ -75,6 +156,16 @@ export class TerrainSystem {
     // Upstream reservoir lake behind Hydroelectric Dam (z in -1060..-840, x near 490)
     const reservoirDist = Math.hypot((x - 500) * 0.72, z + 950);
     const reservoirCut = 1 - smoothstep(95, 165, reservoirDist);
+
+    // 7b. Extended NW Desert Dunes & Sandstone Canyon (x < -1050, z < -1000)
+    const desertZone = smoothstep(-980, -1300, wx) * smoothstep(-920, -1240, wz);
+    const duneWaves = Math.sin(wx * 0.011 + wz * 0.007) * 5.5 + Math.cos(wx * 0.006 - wz * 0.012) * 3.8;
+    const canyonMesa = smoothstep(0.52, 0.7, fbm2D(wx * 0.0029 + 17, wz * 0.0029 - 9, 3)) * 22;
+    h += desertZone * (duneWaves + canyonMesa);
+
+    // 7c. Extended NE Futuristic Megastructure Plateau (x > 1000, z < -1000)
+    const futZone = smoothstep(920, 1200, x) * smoothstep(-920, -1200, z);
+    h = lerp(h, 12.0, futZone * 0.92);
 
     // 8. Harbor deepwater shipping basin on far east edge (x > 1060, z > 220)
     const dockBasin = smoothstep(1040, 1180, x) * smoothstep(220, 340, z);

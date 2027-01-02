@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { CHUNK_SIZE } from '../game/GameConfig';
-import { RegionId } from '../game/types';
+import { CHUNK_SIZE, MAP_DEFS } from '../game/GameConfig';
+import { MapId, RegionId } from '../game/types';
 import { ProceduralTexturePack } from '../utils/ProceduralTextures';
 import { clamp, mulberry32, smoothstep } from '../utils/MathUtils';
 import { CollisionSystem } from '../physics/CollisionSystem';
@@ -20,11 +20,11 @@ export interface WorldMaterials {
   lampBulb: THREE.MeshStandardMaterial;
   trunk: THREE.MeshLambertMaterial;
   foliage: THREE.MeshLambertMaterial;
-  rock: THREE.MeshLambertMaterial;
+  rock: THREE.MeshStandardMaterial;
   containerRed: THREE.MeshLambertMaterial;
   containerBlue: THREE.MeshLambertMaterial;
   containerAmber: THREE.MeshLambertMaterial;
-  terrain: THREE.MeshLambertMaterial;
+  terrain: THREE.MeshStandardMaterial;
   neonAmber: THREE.MeshStandardMaterial;
   neonCyan: THREE.MeshStandardMaterial;
   chevronRed: THREE.MeshStandardMaterial;
@@ -81,11 +81,51 @@ export function createSharedChunkGeometries(): SharedChunkGeometries {
   };
 }
 
-export function createWorldMaterials(textures: ProceduralTexturePack): WorldMaterials {
+export function createWorldMaterials(textures: ProceduralTexturePack, mapId: MapId = 'apex-bay'): WorldMaterials {
+  const splatCfg = MAP_DEFS[mapId].splat;
+  const texLoader = new THREE.TextureLoader();
+
+  // High-res seamless wet alpine asphalt micro-aggregate bump map (keeps painted lane stripes intact)
+  const asphaltBump = texLoader.load('assets/textures/wet-asphalt-albedo.jpg', (tex) => {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(1, 6);
+    tex.needsUpdate = true;
+  });
+
+  // 4-biome seamless 1024x1024 PBR terrain textures for elevation + slope splat shader
+  const loadTile = (url: string) => {
+    const t = texLoader.load(url, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.anisotropy = 4;
+      tex.needsUpdate = true;
+    });
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    return t;
+  };
+  const terrainDetail = loadTile('assets/textures/alpine-grass-albedo.jpg');
+  const terrainRock = loadTile('assets/textures/alpine-rock-albedo.jpg');
+  const terrainSand = loadTile('assets/textures/desert-sand-albedo.jpg');
+  const terrainSnow = loadTile('assets/textures/alpine-snow-albedo.jpg');
+
+  // High-res seamless fractured mossy alpine granite albedo for tunnels, cliffs, and boulders
+  const rockAlbedo = texLoader.load('assets/textures/alpine-rock-albedo.jpg', (tex) => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 2);
+    tex.needsUpdate = true;
+  });
+
   return {
     asphalt: new THREE.MeshStandardMaterial({
       map: textures.roadSurfaceMap,
       roughnessMap: textures.asphaltRoughness,
+      bumpMap: asphaltBump,
+      bumpScale: 0.025,
       roughness: 0.92,
       metalness: 0.0,
       envMapIntensity: 0.16,
@@ -99,6 +139,8 @@ export function createWorldMaterials(textures: ProceduralTexturePack): WorldMate
     }),
     bridge: new THREE.MeshStandardMaterial({
       map: textures.roadSurfaceMap,
+      bumpMap: asphaltBump,
+      bumpScale: 0.02,
       roughness: 0.88,
       metalness: 0.02,
       envMapIntensity: 0.14,
@@ -147,8 +189,14 @@ export function createWorldMaterials(textures: ProceduralTexturePack): WorldMate
     foliage: new THREE.MeshLambertMaterial({
       color: 0xffffff,
     }),
-    rock: new THREE.MeshLambertMaterial({
-      color: 0x7c7b77,
+    rock: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: rockAlbedo,
+      bumpMap: rockAlbedo,
+      bumpScale: 0.08,
+      roughness: 0.92,
+      metalness: 0.04,
+      envMapIntensity: 0.35,
     }),
     containerRed: new THREE.MeshLambertMaterial({
       color: 0x9e322a,
@@ -159,10 +207,99 @@ export function createWorldMaterials(textures: ProceduralTexturePack): WorldMate
     containerAmber: new THREE.MeshLambertMaterial({
       color: 0xb87a24,
     }),
-    terrain: new THREE.MeshLambertMaterial({
-      map: textures.grassMap,
-      vertexColors: true,
-    }),
+    terrain: (() => {
+      const m = new THREE.MeshStandardMaterial({
+        map: terrainDetail,
+        vertexColors: true,
+        roughness: 0.93,
+        metalness: 0.02,
+        envMapIntensity: 0.32,
+      });
+      m.customProgramCacheKey = () => `apex-geo-splat-v2-${mapId}`;
+      m.onBeforeCompile = (shader) => {
+        shader.uniforms.uTexGrass = { value: terrainDetail };
+        shader.uniforms.uTexRock = { value: terrainRock };
+        shader.uniforms.uTexSand = { value: terrainSand };
+        shader.uniforms.uTexSnow = { value: terrainSnow };
+        shader.uniforms.uApexSnowStart = { value: splatCfg.snowStart };
+        shader.uniforms.uApexSnowFull = { value: splatCfg.snowFull };
+        shader.uniforms.uApexSandBias = { value: splatCfg.sandBias };
+        shader.uniforms.uApexSlopeStart = { value: splatCfg.slopeRockStart };
+        shader.uniforms.uApexSlopeFull = { value: splatCfg.slopeRockFull };
+        shader.uniforms.uApexRockTint = { value: new THREE.Vector3(...splatCfg.rockTint) };
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+varying vec3 vApexWorldPos;
+varying vec3 vApexWorldNormal;`
+          )
+          .replace(
+            '#include <worldpos_vertex>',
+            `#include <worldpos_vertex>
+vec4 apexWp = modelMatrix * vec4(transformed, 1.0);
+vApexWorldPos = apexWp.xyz;
+vApexWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
+          );
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+uniform sampler2D uTexGrass;
+uniform sampler2D uTexRock;
+uniform sampler2D uTexSand;
+uniform sampler2D uTexSnow;
+uniform float uApexSnowStart;
+uniform float uApexSnowFull;
+uniform float uApexSandBias;
+uniform float uApexSlopeStart;
+uniform float uApexSlopeFull;
+uniform vec3 uApexRockTint;
+varying vec3 vApexWorldPos;
+varying vec3 vApexWorldNormal;`
+          )
+          .replace(
+            '#include <map_fragment>',
+            `
+// World-space elevation + slope splatting (no chunk seams, no cliff stretching)
+vec2 uvFlat = vApexWorldPos.xz * 0.035;
+vec2 uvSideX = vApexWorldPos.zy * 0.04;
+vec2 uvSideZ = vApexWorldPos.xy * 0.04;
+vec3 wn = normalize(vApexWorldNormal);
+vec3 triW = pow(abs(wn), vec3(4.0));
+triW /= max(dot(triW, vec3(1.0)), 0.0001);
+
+vec3 colGrass = texture2D(uTexGrass, uvFlat).rgb;
+vec3 colSand  = texture2D(uTexSand,  uvFlat).rgb;
+vec3 colSnow  = texture2D(uTexSnow,  uvFlat).rgb;
+vec3 colRock  = texture2D(uTexRock,  uvFlat).rgb * triW.y
+              + texture2D(uTexRock,  uvSideX).rgb * triW.x
+              + texture2D(uTexRock,  uvSideZ).rgb * triW.z;
+
+float elev = vApexWorldPos.y;
+float slopeRock = smoothstep(uApexSlopeStart, uApexSlopeFull, wn.y);
+float beachSand = 1.0 - smoothstep(0.6, 5.2, elev);
+float desertMask = smoothstep(-920.0, -1240.0, vApexWorldPos.x) * smoothstep(-880.0, -1200.0, vApexWorldPos.z);
+float sandW = clamp(max(max(beachSand, desertMask * 0.92), uApexSandBias), 0.0, 1.0);
+float snowW = smoothstep(uApexSnowStart, uApexSnowFull, elev) * smoothstep(0.50, 0.78, wn.y);
+
+vec3 tintedRock = colRock * uApexRockTint;
+vec3 geoCol = mix(colGrass, colSand, sandW);
+geoCol = mix(geoCol, tintedRock, slopeRock);
+geoCol = mix(geoCol, colSnow, snowW);
+// Blend subtly with existing vertex colors to preserve regional road/biome tinting
+geoCol = mix(geoCol, geoCol * diffuseColor.rgb * 1.35, 0.32);
+// Procedural slope/crevice ambient occlusion darkening steep concave junctions & low basins
+float rockAO = mix(1.0, 0.72, slopeRock * (1.0 - smoothstep(0.0, 18.0, elev)));
+float macroAO = 0.88 + 0.12 * smoothstep(-2.0, 28.0, elev);
+// Subtle subsurface scatter lift on high-altitude sunlit snow
+vec3 sssLift = vec3(0.09, 0.12, 0.16) * snowW * (1.0 - slopeRock * 0.5);
+diffuseColor.rgb = geoCol * rockAO * macroAO + sssLift;
+`
+          );
+      };
+      return m;
+    })(),
     neonAmber: new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
       emissive: 0xf59e0b,

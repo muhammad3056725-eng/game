@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { CHUNK_SIZE, QUALITY_PROFILES } from '../game/GameConfig';
-import { QualityProfile } from '../game/types';
+import { CHUNK_SIZE, MAP_DEFS, QUALITY_PROFILES } from '../game/GameConfig';
+import { MapId, QualityProfile } from '../game/types';
 import { CollisionSystem } from '../physics/CollisionSystem';
 import { ProceduralTexturePack } from '../utils/ProceduralTextures';
 import { StaticMeshBatcher } from '../utils/StaticMeshMerger';
@@ -17,9 +17,9 @@ import {
   WorldMaterials,
 } from './WorldChunk';
 
-const MAX_CHUNK_INDEX = 8; // ±8 * 200m = ±1600m (3.2km x 3.2km open world)
-
 export class WorldManager {
+  public readonly mapId: MapId;
+  private readonly maxChunkIndex: number;
   public readonly roads: RoadNetwork;
   public readonly terrain: TerrainSystem;
   public readonly materials: WorldMaterials;
@@ -56,31 +56,40 @@ export class WorldManager {
     textures: ProceduralTexturePack,
     collisions: CollisionSystem,
     quality: QualityProfile,
-    raceEvents: RaceEventDef[]
+    raceEvents: RaceEventDef[],
+    mapId: MapId = 'apex-bay'
   ) {
+    this.mapId = mapId;
+    const mapDef = MAP_DEFS[mapId];
+    this.maxChunkIndex = mapDef.maxChunkIndex;
     this.textures = textures;
-    this.roads = new RoadNetwork();
-    this.terrain = new TerrainSystem(this.roads);
-    this.materials = createWorldMaterials(textures);
+    this.roads = new RoadNetwork(mapId);
+    this.terrain = new TerrainSystem(this.roads, mapId);
+    this.materials = createWorldMaterials(textures, mapId);
     this.sharedGeos = createSharedChunkGeometries();
     this.collisions = collisions;
     this.viewDistanceChunks = QUALITY_PROFILES[quality].viewDistanceChunks;
     this.keepExtraRing = quality === 'high' ? 1 : 0;
 
     this.buildRoadMeshes();
-    const dtRes = buildDowntownRouteDetail(this.roadGroup, this.roads, this.materials);
-    this.boostPadMeshes = dtRes.padMeshes;
-    this.downtownLampBulbMat = dtRes.lampBulbs;
-    this.upgradeDowntownTrees = dtRes.upgradeTrees;
-    this.buildLandmarks();
-    this.buildInteractiveMarkers(raceEvents);
+    if (mapId === 'apex-bay') {
+      const dtRes = buildDowntownRouteDetail(this.roadGroup, this.roads, this.materials);
+      this.boostPadMeshes = dtRes.padMeshes;
+      this.downtownLampBulbMat = dtRes.lampBulbs;
+      this.upgradeDowntownTrees = dtRes.upgradeTrees;
+      this.buildLandmarks();
+      this.buildInteractiveMarkers(raceEvents);
+    } else {
+      // Pure geographical maps: omit arcade boost pads & geometric landmark primitives
+      this.buildInteractiveMarkers(raceEvents.filter((e) => e.region === 'mountain' || e.region === 'desert'));
+    }
 
     scene.add(this.chunkGroup);
     scene.add(this.roadGroup);
     scene.add(this.landmarkGroup);
     scene.add(this.markerGroup);
 
-    this.updateStreaming(0, 0, true);
+    this.updateStreaming(mapDef.spawnX, mapDef.spawnZ, true);
   }
 
   public async loadRealMapModels(): Promise<void> {
@@ -106,7 +115,9 @@ export class WorldManager {
     }
     this.mapCatalog = catalog;
     this.upgradeDowntownTrees?.(this.mapCatalog);
-    this.buildLandmarks();
+    if (this.mapId === 'apex-bay') {
+      this.buildLandmarks();
+    }
 
     // Refresh initial chunks so every tree & building is real GLB geometry from Frame 1
     const existingKeys = Array.from(this.chunks.values()).map((c) => ({ cx: c.cx, cz: c.cz }));
@@ -231,22 +242,30 @@ export class WorldManager {
     const nz = dx / horizLen;
 
     if (seg.surface === 'bridge' || seg.region === 'mountain' || seg.region === 'coastal') {
-      const railGeo = new THREE.BoxGeometry(0.42, 1.35, fullLen);
+      // Strada-style W-beam upper rail + lower kerb + closer posts
+      const railGeo = new THREE.BoxGeometry(0.24, 0.36, fullLen);
+      const kerbGeo = new THREE.BoxGeometry(0.55, 0.42, fullLen);
       for (const side of [-1, 1]) {
-        batcher.add(
-          railGeo,
-          this.materials.concrete,
-          {
-            x: (seg.a.x + seg.b.x) * 0.5 + nx * side * (seg.width * 0.5 + 0.35),
-            y: (seg.a.y + seg.b.y) * 0.5 + 0.14,
-            z: (seg.a.z + seg.b.z) * 0.5 + nz * side * (seg.width * 0.5 + 0.35),
-          },
-          { x: pitch, y: yaw, order: 'YXZ' }
-        );
+        const rx = (seg.a.x + seg.b.x) * 0.5 + nx * side * (seg.width * 0.5 + 0.45);
+        const ry = (seg.a.y + seg.b.y) * 0.5;
+        const rz = (seg.a.z + seg.b.z) * 0.5 + nz * side * (seg.width * 0.5 + 0.45);
+        batcher.add(railGeo, this.materials.lampPost, { x: rx, y: ry + 0.72, z: rz }, { x: pitch, y: yaw, order: 'YXZ' });
+        batcher.add(kerbGeo, this.materials.concrete, { x: rx, y: ry + 0.08, z: rz }, { x: pitch, y: yaw, order: 'YXZ' });
       }
       railGeo.dispose();
+      kerbGeo.dispose();
 
-      const postCount = Math.max(3, Math.min(18, Math.floor(horizLen / 32)));
+      // Mossy fractured granite retaining wall backing steep mountain passes
+      if (seg.region === 'mountain' && seg.surface !== 'bridge') {
+        const wallGeo = new THREE.BoxGeometry(2.2, 7.5, fullLen);
+        const wx = (seg.a.x + seg.b.x) * 0.5 + nx * (seg.width * 0.5 + 2.4);
+        const wy = (seg.a.y + seg.b.y) * 0.5 + 2.6;
+        const wz = (seg.a.z + seg.b.z) * 0.5 + nz * (seg.width * 0.5 + 2.4);
+        batcher.add(wallGeo, this.materials.rock, { x: wx, y: wy, z: wz }, { x: pitch, y: yaw, order: 'YXZ' }, undefined, { receiveShadow: true });
+        wallGeo.dispose();
+      }
+
+      const postCount = Math.max(4, Math.min(28, Math.floor(horizLen / 20)));
       for (let i = 1; i < postCount; i++) {
         const t = i / postCount;
         const px = seg.a.x + dx * t;
@@ -280,7 +299,7 @@ export class WorldManager {
     }
 
     if (seg.hasLights && seg.region !== 'downtown') {
-      const spacing = 58;
+      const spacing = 36;
       const count = Math.floor(horizLen / spacing);
       for (let i = 1; i < count; i++) {
         const t = i / count;
@@ -437,6 +456,35 @@ export class WorldManager {
         }
       }
       hangerGeo.dispose();
+
+      // Strada-inspired diagonal cable-stayed steel fan cables radiating from both bridge pylons
+      const stayPairs: Array<[number, number, number, number]> = [
+        [p1x, p1y, p1z, t1],
+        [p2x, p2y, p2z, t2],
+      ];
+      for (const [px, py, pz, tBase] of stayPairs) {
+        const anchorY = py + towerH * 0.86;
+        for (const side of [-1, 1]) {
+          const sx = nx * side * (edgeOff - 0.35);
+          const sz = nz * side * (edgeOff - 0.35);
+          for (const dir of [-1, 1]) {
+            for (let s = 1; s <= 5; s++) {
+              const tDeck = tBase + dir * s * 0.042;
+              if (tDeck <= 0.03 || tDeck >= 0.97) continue;
+              const startPt = new THREE.Vector3(px + sx, anchorY - s * 1.9, pz + sz);
+              const endPt = new THREE.Vector3(
+                ax + dx * tDeck + sx,
+                ay + dy * tDeck + 1.1,
+                az + dz * tDeck + sz
+              );
+              const stayCurve = new THREE.LineCurve3(startPt, endPt);
+              const stayGeo = new THREE.TubeGeometry(stayCurve, 1, 0.11, 4, false);
+              batcher.add(stayGeo, cableMat, { x: 0, y: 0, z: 0 });
+              stayGeo.dispose();
+            }
+          }
+        }
+      }
     }
 
     // 3. Industrial Deepwater Port Wharf, Container Gantry Cranes & Moored Ocean Freighter GLB
@@ -553,23 +601,154 @@ export class WorldManager {
       hole.closePath();
       portalShape.holes.push(hole);
 
+      // Strada-style alpine gallery tunnel (44m) with overhead LED ceiling strips,
+      // green emergency exit alcove frame, and amber kerb reflectors.
+      const tunnelDepth = 44;
       const tunnelGeo = new THREE.ExtrudeGeometry(portalShape, {
-        depth: 26,
+        depth: tunnelDepth,
         bevelEnabled: true,
         bevelSegments: 2,
-        bevelSize: 0.25,
-        bevelThickness: 0.25,
+        bevelSize: 0.28,
+        bevelThickness: 0.28,
       });
-      tunnelGeo.translate(0, 0, -13);
+      tunnelGeo.translate(0, 0, -tunnelDepth * 0.5);
       batcher.add(tunnelGeo, this.materials.rock, { x: mx, y: avgY, z: mz }, { y: yaw }, undefined, {
         receiveShadow: true,
       });
       tunnelGeo.dispose();
 
-      const stripGeo = new THREE.BoxGeometry(0.45, 0.25, 22);
-      batcher.add(stripGeo, this.materials.neonAmber, { x: mx, y: avgY + archH + 1.2, z: mz }, { y: yaw });
-      stripGeo.dispose();
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+
+      // Overhead cool-daylight LED banks along tunnel crown
+      const ledMat = this.materials.lampBulb;
+      const ledGeo = new THREE.BoxGeometry(0.7, 0.16, 4.2);
+      for (let zOff = -16; zOff <= 16; zOff += 8) {
+        batcher.add(
+          ledGeo,
+          ledMat,
+          { x: mx + sinY * zOff, y: avgY + archH + 0.95, z: mz + cosY * zOff },
+          { y: yaw }
+        );
+      }
+      ledGeo.dispose();
+
+      // Portal crown safety strip (amber) at both tunnel mouths
+      const portalStripGeo = new THREE.BoxGeometry(halfSpan * 1.4, 0.22, 0.35);
+      for (const endSign of [-1, 1]) {
+        const ez = endSign * (tunnelDepth * 0.5 - 0.6);
+        batcher.add(
+          portalStripGeo,
+          this.materials.neonAmber,
+          { x: mx + sinY * ez, y: avgY + archH + 1.15, z: mz + cosY * ez },
+          { y: yaw }
+        );
+      }
+      portalStripGeo.dispose();
+
+      // Green emergency exit alcove sign panel on the right inner wall
+      const exitMat = this.materials.neonCyan;
+      const exitGeo = new THREE.BoxGeometry(0.22, 1.35, 2.6);
+      const sideX = halfSpan - 0.22;
+      batcher.add(
+        exitGeo,
+        exitMat,
+        { x: mx + cosY * sideX, y: avgY + 2.2, z: mz - sinY * sideX },
+        { y: yaw }
+      );
+      exitGeo.dispose();
+
+      // Amber kerb reflector markers lining both sides inside the tunnel
+      const kerbGeo = new THREE.BoxGeometry(0.28, 0.45, 0.65);
+      for (let zOff = -18; zOff <= 18; zOff += 6) {
+        for (const side of [-1, 1]) {
+          const sx = side * (halfSpan - 0.35);
+          batcher.add(
+            kerbGeo,
+            this.materials.neonAmber,
+            { x: mx + cosY * sx + sinY * zOff, y: avgY + 0.42, z: mz - sinY * sx + cosY * zOff },
+            { y: yaw }
+          );
+        }
+      }
+      kerbGeo.dispose();
     }
+
+    // 8. Dense Roadside Alpine & Coastal Forest Framing (Strada corridor framing, batched)
+    const pineTrunkGeo = new THREE.CylinderGeometry(0.28, 0.42, 4.2, 6);
+    const pineLowGeo = new THREE.ConeGeometry(3.4, 7.2, 7);
+    const pineMidGeo = new THREE.ConeGeometry(2.5, 5.8, 7);
+    const pineMat = new THREE.MeshStandardMaterial({ color: 0x1e3a24, roughness: 0.92, metalness: 0.0 });
+    const pineDarkMat = new THREE.MeshStandardMaterial({ color: 0x162b1b, roughness: 0.94, metalness: 0.0 });
+    this.landmarkMaterials.push(pineMat, pineDarkMat);
+
+    for (let si = 0; si < this.roads.segments.length; si++) {
+      const seg = this.roads.segments[si];
+      if (seg.surface === 'bridge' || seg.region === 'downtown' || seg.region === 'futuristic' || seg.region === 'desert') continue;
+      const dx = seg.b.x - seg.a.x;
+      const dz = seg.b.z - seg.a.z;
+      const hLen = Math.hypot(dx, dz);
+      if (hLen < 40) continue;
+      const nx = -dz / hLen;
+      const nz = dx / hLen;
+      const treeSteps = Math.max(3, Math.min(18, Math.floor(hLen / 28)));
+      for (let i = 1; i < treeSteps; i++) {
+        const t = i / treeSteps;
+        for (const side of [-1, 1]) {
+          // Deterministic scatter so layouts are stable across reloads
+          const seed = (si * 73 + i * 31 + (side > 0 ? 11 : 23)) % 100;
+          const off = seg.width * 0.5 + 8.5 + (seed % 9);
+          const tx = seg.a.x + dx * t + nx * side * off;
+          const tz = seg.a.z + dz * t + nz * side * off;
+          const ty = this.terrain.getHeightAt(tx, tz);
+          if (ty < 0.8) continue;
+          const s = 0.85 + (seed % 45) * 0.014;
+          batcher.add(pineTrunkGeo, this.materials.trunk, { x: tx, y: ty + 2.0 * s, z: tz }, undefined, { x: s, y: s, z: s });
+          batcher.add(pineLowGeo, pineMat, { x: tx, y: ty + 5.8 * s, z: tz }, { y: seed * 0.1 }, { x: s, y: s, z: s });
+          batcher.add(pineMidGeo, pineDarkMat, { x: tx, y: ty + 9.2 * s, z: tz }, { y: seed * 0.2 }, { x: s, y: s, z: s });
+        }
+      }
+    }
+    pineTrunkGeo.dispose();
+    pineLowGeo.dispose();
+    pineMidGeo.dispose();
+
+    // 9. Nova Futuristic Sector Megastructure Arches & Neon Monoliths (4x4 km NE)
+    const archTorusGeo = new THREE.TorusGeometry(15.5, 0.9, 8, 28, Math.PI);
+    const monoGeo = new THREE.BoxGeometry(10, 62, 10);
+    for (const seg of this.roads.segments) {
+      if (seg.region !== 'futuristic') continue;
+      const mx = (seg.a.x + seg.b.x) * 0.5;
+      const my = (seg.a.y + seg.b.y) * 0.5;
+      const mz = (seg.a.z + seg.b.z) * 0.5;
+      const yaw = Math.atan2(seg.b.x - seg.a.x, seg.b.z - seg.a.z);
+      batcher.add(archTorusGeo, this.materials.neonCyan, { x: mx, y: my, z: mz }, { y: yaw });
+      const nx = -Math.cos(yaw);
+      const nz = Math.sin(yaw);
+      batcher.add(monoGeo, this.materials.glassTower, { x: mx + nx * 28, y: my + 28, z: mz + nz * 28 }, { y: yaw });
+      batcher.add(monoGeo, this.materials.glassTower, { x: mx - nx * 28, y: my + 28, z: mz - nz * 28 }, { y: yaw });
+    }
+    archTorusGeo.dispose();
+    monoGeo.dispose();
+
+    // 10. Sunscorch Desert Sandstone Canyon Arches & Terracotta Mesas (4x4 km NW)
+    const sandMat = new THREE.MeshStandardMaterial({ color: 0xb86f3d, roughness: 0.94, metalness: 0.0 });
+    this.landmarkMaterials.push(sandMat);
+    const canyonArchGeo = new THREE.TorusGeometry(16, 3.2, 8, 20, Math.PI);
+    const mesaBlockGeo = new THREE.CylinderGeometry(14, 24, 26, 7);
+    for (const seg of this.roads.segments) {
+      if (seg.region !== 'desert') continue;
+      const mx = (seg.a.x + seg.b.x) * 0.5;
+      const my = (seg.a.y + seg.b.y) * 0.5;
+      const mz = (seg.a.z + seg.b.z) * 0.5;
+      const yaw = Math.atan2(seg.b.x - seg.a.x, seg.b.z - seg.a.z);
+      batcher.add(canyonArchGeo, sandMat, { x: mx, y: my - 1.5, z: mz }, { y: yaw }, undefined, { receiveShadow: true });
+      const nx = -Math.cos(yaw);
+      const nz = Math.sin(yaw);
+      batcher.add(mesaBlockGeo, sandMat, { x: mx + nx * 42, y: my + 10, z: mz + nz * 42 }, { y: yaw * 0.5 }, undefined, { receiveShadow: true });
+    }
+    canyonArchGeo.dispose();
+    mesaBlockGeo.dispose();
 
     batcher.buildInto(this.landmarkGroup);
   }
@@ -659,7 +838,7 @@ export class WorldManager {
         for (let dz = -r; dz <= r; dz++) {
           const cx = pcx + dx;
           const cz = pcz + dz;
-          if (Math.abs(cx) > MAX_CHUNK_INDEX || Math.abs(cz) > MAX_CHUNK_INDEX) continue;
+          if (Math.abs(cx) > this.maxChunkIndex || Math.abs(cz) > this.maxChunkIndex) continue;
           const key = `${cx},${cz}`;
           needed.add(key);
           if (!this.chunks.has(key)) {
@@ -723,10 +902,13 @@ export class WorldManager {
       this.downtownLampBulbMat.emissiveIntensity = 0.35 + nightFactor * 3.0;
     }
 
-    this.materials.asphalt.roughness = 0.92 - roadWetness * 0.34;
-    this.materials.asphalt.metalness = roadWetness * 0.05;
-    this.materials.bridge.roughness = 0.88 - roadWetness * 0.32;
-    this.materials.bridge.metalness = 0.02 + roadWetness * 0.04;
+    // Strada-inspired wet reflective road response: sharp specular sheen when rain hits
+    this.materials.asphalt.roughness = 0.92 - roadWetness * 0.72; // 0.92 dry -> 0.20 soaked
+    this.materials.asphalt.metalness = roadWetness * 0.28;
+    this.materials.asphalt.envMapIntensity = 0.85 + roadWetness * 1.35;
+    this.materials.bridge.roughness = 0.88 - roadWetness * 0.66; // 0.88 dry -> 0.22 soaked
+    this.materials.bridge.metalness = 0.02 + roadWetness * 0.24;
+    this.materials.bridge.envMapIntensity = 0.9 + roadWetness * 1.25;
 
     const padPulse = 0.55 + Math.sin(this.elapsed * 4.5) * 0.2;
     for (let i = 0; i < this.boostPadMeshes.length; i++) {

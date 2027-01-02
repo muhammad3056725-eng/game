@@ -112,8 +112,12 @@ export class LightingRig {
     this.fog.color.copy(this._fogColor);
     this.fog.density = timeCfg.fogDensity * weatherCfg.fogMultiplier;
 
-    // Phase 3: env reflections dim at night, lift slightly when wet.
-    this.scene.environmentIntensity = 0.9 - timeCfg.nightFactor * 0.55 + weatherCfg.rainIntensity * 0.12;
+    // Phase 3 / M3: env reflections dim at night, lift strongly when wet for glossy rain roads & clearcoat paint.
+    this.scene.environmentIntensity = 0.92 - timeCfg.nightFactor * 0.55 + weatherCfg.rainIntensity * 0.28;
+    // Slight golden-hour / morning mist density boost for dramatic mountain haze corridors.
+    if (timeCfg.sunElevation < 0.42 && timeCfg.nightFactor < 0.35) {
+      this.fog.density *= 1.18;
+    }
     renderer.toneMappingExposure = timeCfg.exposure * (weatherCfg.rainIntensity > 0.5 ? 0.94 : 1);
 
     this._sunDir.copy(this.sunOffset).normalize();
